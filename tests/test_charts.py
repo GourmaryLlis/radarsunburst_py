@@ -8,7 +8,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import radarsunburst as rs
-from examples.gallery import enrichment, school, tickets
+from examples.gallery import enrichment, fan, school, tickets
 from radarsunburst.rules import margin_edges
 
 
@@ -237,3 +237,22 @@ def test_conservation(rows, span, rotation, mode):
         assert kids.end.max() <= root.end + 1e-12
         assert kids.degrees.sum() == pytest.approx(root.degrees * kids["count"].sum() / root.count)
         assert s.radar.loc["v", root.label] == pytest.approx(d[d.parent == root.label].v.mean())
+
+
+@pytest.mark.parametrize("case", [tickets, enrichment, school, fan])
+def test_gallery_orientation(case):
+    b = case().build()
+    labels = [i for i in b.primitives if i["role"] == "labels"]
+    assert len(labels) == {tickets: 17, school: 27, enrichment: 42, fan: 13}[case]
+    for label in labels:
+        if case is enrichment:
+            assert label["angle"] == 0
+            continue
+        x, y = label["xy"][0]
+        angle = np.deg2rad(label["angle"])
+        assert abs(x * np.cos(angle) + y * np.sin(angle)) < 1e-10
+        assert y * np.cos(angle) - x * np.sin(angle) > 0
+    angles = [a.textangle for a in rs.radar_sunburstly(b).layout.annotations if a.xref != "paper"]
+    assert len(angles) >= len(labels)
+    for angle, label in zip(angles[-len(labels) :], labels):
+        assert (angle + label["angle"] + 180) % 360 - 180 == pytest.approx(0, abs=1e-8)

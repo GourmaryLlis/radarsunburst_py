@@ -1,6 +1,5 @@
 """Reproduce the R 0.7.1 gallery. Run with --html for standalone Plotly copies."""
 
-import math
 import re
 import sys
 from pathlib import Path
@@ -20,6 +19,7 @@ def tickets():
             ),
         )
         + rs.geom_radsun(
+            orientation="inward",
             style="semicircle",
             radius="count",
             radar_radius=1.65,
@@ -57,9 +57,7 @@ def tickets():
     labels = {}
     for i, n in enumerate(rs.radsun_extract(p, "nodes").itertuples(), 1):
         amount = f"{100 * n.global_proportion:.0f}%" if n.level == 1 else str(n.count)
-        radial = n.level == 3 or n.label in ("Delay", "Payment", "Invoice", "Profile")
         labels[f"path{i}"] = n.path
-        labels[f"angle{i}"] = (90 * radial - math.degrees(n.midpoint) + 90) % 180 - 90
         labels[f"label{i}"] = n.label.replace("Overseas", "Intl.") + "\n" + amount
     return p + rs.sunburst_label_manual(**labels)
 
@@ -77,11 +75,12 @@ def enrichment():
             ),
         )
         + rs.geom_radsun(
+            orientation="horizontal",
             radius="uniform",
             radar_limits=[0, 10],
             radar_radius=2.12,
             radar_gap=0.09,
-            sunburst_radii=[2.21, 2.91, 3.84, 4.84],
+            sunburst_radii=[2.21, 3.8, 5.25, 6.52],
             ticks=[0, 2.5, 5, 10],
             metric_fill=False,
             metric_labels=["−log10(P)", "Rich factor (%)"],
@@ -115,9 +114,7 @@ def enrichment():
     )
     labels = {}
     for i, n in enumerate(rs.radsun_extract(p, "nodes").itertuples(), 1):
-        radial = n.level == 3 or n.label == "Adherens"
         labels[f"path{i}"] = n.path
-        labels[f"angle{i}"] = (90 * radial - math.degrees(n.midpoint) + 90) % 180 - 90
         labels[f"size{i}"] = [4.9, 4.25, 4.1][n.level - 1]
         if n.level != 3:
             labels[f"label{i}"] = re.sub(r" ([A-Za-z])", r"\n\1", n.label, count=1)
@@ -130,6 +127,7 @@ def school():
             rs.radar_school,
             ["A", "B"],
             hierarchy=["subject", "topic", "item"],
+            orientation="inward",
             style="semicircle",
             radar_radius=1.65,
             radar_limits=[0, 100],
@@ -147,14 +145,45 @@ def school():
     )
 
 
+def fan():
+    # Compare reply and resolution rates on an open, rotated profile.
+    return (
+        rs.ggplot(
+            rs.radar_tickets,
+            rs.aes(
+                hierarchy=["category", "issue"],
+                metrics=["reply", "solved"],
+                sunburst_alpha="reply",
+                sunburst_fill=lambda d: d["reply"] - d["solved"],
+                sunburst_color="solved",
+            ),
+        )
+        + rs.geom_radsun(
+            style="fan",
+            fandegree=140,
+            rotation=35,
+            orientation="inward",
+            radar_limits=[0, 100],
+            label_colour="black",
+            border_width=1,
+        )
+        + rs.sunburst_color_gradient2(
+            name="Solved (%)", low="red", mid="#B3B3B3", high="blue", midpoint=70
+        )
+        + rs.sunburst_fill_gradient2(name="Difference", low="skyblue", mid="white", high="orange")
+        + rs.sunburst_alpha_gradient(low=0.1, high=1, name="Reply (%)")
+        + rs.theme_radsun_standard()
+    )
+
+
 if __name__ == "__main__":
     folder = Path(__file__).resolve().parents[1] / "docs" / "images"
     folder.mkdir(parents=True, exist_ok=True)
-    for example in (tickets, enrichment, school):
+    for example in (tickets, enrichment, school, fan):
         chart = example()
         chart.save(
             folder / f"{example.__name__}.png",
-            figsize=(11.6, 10.2 if example == enrichment else 5.95),
+            figsize=(11.6, {enrichment: 10.2, fan: 8.5}.get(example, 5.95)),
             dpi=200,
         )
         if "--html" in sys.argv:

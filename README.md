@@ -5,6 +5,7 @@ A radar profile compares numerical measures across categories. Its spokes sit at
 the midpoints of the matching arcs. The surrounding rings break each category
 down into smaller parts, even when some branches end early.
 
+In the gallery, full circles use horizontal labels. On fans and semicircles the bottom of each sector label faces the centre.
 Use one row per counted observation. Examples include support tickets with
 response targets, product orders with delivery times, or assessment items with
 scores for two classes. Use comparable units on the radar and keep axis order
@@ -36,7 +37,7 @@ or its alias `radarsunburst_py`.
 ```python
 import radarsunburst as rs
 
-p = rs.radar_sunburst(rs.radar_school, ["A", "B"], hierarchy="subject")
+p = rs.radar_sunburst(rs.radar_school, ["A", "B"], hierarchy="subject", orientation="horizontal")
 p.save("classes.png")
 ```
 
@@ -53,7 +54,7 @@ p = (
         hierarchy=["category", "issue", "detail"],
         metrics=["reply", "solved"], sunburst_alpha="solved",
     ))
-    + rs.geom_radsun(style="semicircle", radar_limits=[0, 100],
+    + rs.geom_radsun(style="semicircle", orientation="inward", radar_limits=[0, 100],
                      metric_labels=["Reply in 1 h", "Solved in 24 h"])
     + rs.order_root_manual(["Delivery", "Account", "Other", "Returns", "Billing"])
     + rs.sunburst_alpha_gradient(low=.1, high=1, name="Solved in 24 h (%)")
@@ -85,11 +86,15 @@ the two quantities separately. The grey branch has no hit passing the display
 filter. The 27 hits represent 21 distinct genes. The enrichment scores were
 computed before filtering. See [data, thresholds and sources](https://github.com/diamondten8/radarsunburst_py/blob/main/docs/DATA.md).
 
+The [rotated fan](https://raw.githubusercontent.com/diamondten8/radarsunburst_py/main/docs/images/fan.png)
+uses inward labels. Its border shows resolution rate, fill shows the gap between
+reply and resolution rates, and opacity shows reply rate.
+
 ## Reproduce the gallery
 
 Run `python examples/gallery.py --html` from an installed checkout with Plotly.
 The [full examples](https://github.com/diamondten8/radarsunburst_py/blob/main/examples/gallery.py)
-write three high-resolution PNGs and three standalone HTML files to `docs/images/`.
+write four high-resolution PNGs and four standalone HTML files to `docs/images/`.
 Leave out `--html` for static images only.
 
 ![Class scores by subject with uneven numbers of assessment items](https://raw.githubusercontent.com/diamondten8/radarsunburst_py/main/docs/images/school.png)

@@ -5,4 +5,4 @@
 - Native calculation of counted hierarchies and radar profiles aligned to root midpoints.
 - Matplotlib static output and optional interactive Plotly figures.
 - Five themes, open profiles, manual path styling, gradients, legends and data extraction.
-- Four datasets, three gallery scripts in one module, and R 0.7.1 regression fixtures.
+- Four datasets, four gallery examples in one module, and R 0.7.1 regression fixtures.
