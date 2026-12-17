@@ -14,7 +14,7 @@ python -m build
 python -m twine check --strict dist/*
 ```
 
-1. Inspect the three gallery images and standalone HTML in a browser. Check
+1. Inspect the four gallery images and standalone HTML in a browser. Check
    hover, series visibility, label positions and legend keys on different screens.
 2. Review code, credits and distribution rights for the data and gallery.
    Read [data provenance](DATA.md). Confirm the intended distribution name,
@@ -26,11 +26,18 @@ python -m twine check --strict dist/*
 4. Review the [packaging guide](https://packaging.python.org/en/latest/tutorials/packaging-projects/).
    TestPyPI and PyPI are separate services. Check availability at upload
    time. No name is reserved by this repository.
-5. The GitHub workflow tests only. After maintainer approval, upload only
-   the verified wheel and source archive. Consider
-   [Trusted Publishing](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
-   for a separate release workflow. Never commit tokens. Verify installation
-   from the target index after publication.
-
-This repository contains the Python implementation and current reference
-outputs. It does not require the R source tree or any prior release archives.
+5. Configure a GitHub Trusted Publisher separately on
+   [TestPyPI](https://test.pypi.org/manage/account/publishing/) and
+   [PyPI](https://pypi.org/manage/account/publishing/). Use project
+   `radarsunburst`, owner `GourmaryLlis`, repository `radarsunburst_py`,
+   workflow `publish.yml` and environment `testpypi` or `pypi` respectively.
+   Restrict both GitHub environments to the main branch. Never commit tokens.
+6. In [Publish distributions](https://github.com/GourmaryLlis/radarsunburst_py/actions/workflows/publish.yml),
+   run `check` on main to build and test without publishing. Review the
+   artifact, checksums and cross-platform tests for the same commit.
+7. With release approval, select `testpypi` for a public trial. In a clean
+   environment install dependencies from PyPI, then install the test wheel
+   with `python -m pip install --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: radarsunburst==0.1.0`.
+   Confirm the version, import and gallery before selecting `pypi` for the
+   production release. Each dispatch builds and tests its own distributions.
+   Verify the final installation from PyPI in a fresh environment.

@@ -12,24 +12,30 @@ scores for two classes. Use comparable units on the radar and keep axis order
 fixed across charts. Read individual points for values. Reordering axes or
 changing sector widths can change polygon area without changing the scores.
 
-![Support tickets with unequal shares, different branch depths and two service targets](https://raw.githubusercontent.com/diamondten8/radarsunburst_py/main/docs/images/tickets.png)
+![Support tickets with unequal shares, different branch depths and two service targets](https://raw.githubusercontent.com/GourmaryLlis/radarsunburst_py/main/docs/images/tickets.png)
 
 Delivery accounts for 32% of these simulated tickets. The blue point shows
 that 85% received a reply within one hour. Only 45% were solved in a day.
 The outer labels show counts. A darker block means more of its tickets met
 the resolution target.
 
-## Install from GitHub
+## Installation
 
 Python 3.10 or later. Native pandas, NumPy and Matplotlib, with optional Plotly.
-No R installation or data downloads at plot time. This is a pre-release build.
+No R installation or data downloads at plot time. After publication on PyPI, install with
 
 ```bash
-python -m pip install "radarsunburst-py[interactive] @ git+https://github.com/diamondten8/radarsunburst_py.git"
+python -m pip install "radarsunburst[interactive]"
+```
+
+For the development version, install from GitHub.
+
+```bash
+python -m pip install "radarsunburst[interactive] @ git+https://github.com/GourmaryLlis/radarsunburst_py.git"
 ```
 
 Omit `[interactive]` for static output. From a local checkout, `python -m pip install .`
-also works. The distribution is `radarsunburst-py`. Import `radarsunburst`
+also works. The distribution is `radarsunburst`. Import `radarsunburst`
 or its alias `radarsunburst_py`.
 
 ## First chart
@@ -78,37 +84,37 @@ the legend to hide or restore it. The sector swatches are reading keys.
 
 ## Enrichment example
 
-![Five subcategories with two pathways each and an outer ring of filtered gene hits](https://raw.githubusercontent.com/diamondten8/radarsunburst_py/main/docs/images/enrichment.png)
+![Five subcategories with two pathways each and an outer ring of filtered gene hits](https://raw.githubusercontent.com/GourmaryLlis/radarsunburst_py/main/docs/images/enrichment.png)
 
 Each first-level sector has equal width here. The blue line is −log10 of the
 raw enrichment P value and the red line is the rich factor in percent. Read
 the two quantities separately. The grey branch has no hit passing the display
 filter. The 27 hits represent 21 distinct genes. The enrichment scores were
-computed before filtering. See [data, thresholds and sources](https://github.com/diamondten8/radarsunburst_py/blob/main/docs/DATA.md).
+computed before filtering. See [data, thresholds and sources](https://github.com/GourmaryLlis/radarsunburst_py/blob/main/docs/DATA.md).
 
-The [rotated fan](https://raw.githubusercontent.com/diamondten8/radarsunburst_py/main/docs/images/fan.png)
+The [rotated fan](https://raw.githubusercontent.com/GourmaryLlis/radarsunburst_py/main/docs/images/fan.png)
 uses inward labels. Its border shows resolution rate, fill shows the gap between
 reply and resolution rates, and opacity shows reply rate.
 
 ## Reproduce the gallery
 
 Run `python examples/gallery.py --html` from an installed checkout with Plotly.
-The [full examples](https://github.com/diamondten8/radarsunburst_py/blob/main/examples/gallery.py)
+The [full examples](https://github.com/GourmaryLlis/radarsunburst_py/blob/main/examples/gallery.py)
 write four high-resolution PNGs and four standalone HTML files to `docs/images/`.
 Leave out `--html` for static images only.
 
-![Class scores by subject with uneven numbers of assessment items](https://raw.githubusercontent.com/diamondten8/radarsunburst_py/main/docs/images/school.png)
+![Class scores by subject with uneven numbers of assessment items](https://raw.githubusercontent.com/GourmaryLlis/radarsunburst_py/main/docs/images/school.png)
 
 ## Compatibility and development
 
-This is a native port of [R radarsunburst 0.7.1](https://github.com/diamondten8/radarsunburst).
+This is a native port of [R radarsunburst 0.7.1](https://github.com/GourmaryLlis/radarsunburst).
 The 45 R export names are available in Python. Its lightweight `ggplot` syntax
 builds a Python Chart. Arbitrary ggplot2 or plotnine layers cannot be added.
 Fonts, tick placement, legends and exact pixels depend on the backend.
 Numerical regression tests compare six layouts with output generated in R.
 
-- [API, defaults and differences](https://github.com/diamondten8/radarsunburst_py/blob/main/docs/API.md)
-- [Build, verify and prepare a release](https://github.com/diamondten8/radarsunburst_py/blob/main/docs/RELEASING.md)
+- [API, defaults and differences](https://github.com/GourmaryLlis/radarsunburst_py/blob/main/docs/API.md)
+- [Build, verify and prepare a release](https://github.com/GourmaryLlis/radarsunburst_py/blob/main/docs/RELEASING.md)
 
 Muyao Shen · MIT license for the code. OpenAI Codex assisted with the port,
 examples, documentation and tests. External data sources retain their respective terms.

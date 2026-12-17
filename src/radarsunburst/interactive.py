@@ -22,7 +22,7 @@ def radar_sunburstly(p, width=None, height=None, *, text=None, **layout):
     try:
         import plotly.graph_objects as go
     except ImportError as e:
-        raise ImportError("Install radarsunburst-py[interactive] for Plotly support") from e
+        raise ImportError("Install radarsunburst[interactive] for Plotly support") from e
     for v in (width, height):
         if v is not None and (not isinstance(v, (int, float)) or not 0 < v < np.inf):
             raise ValueError("width and height must be positive")

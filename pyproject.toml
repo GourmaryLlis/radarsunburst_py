@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "radarsunburst-py"
+name = "radarsunburst"
 version = "0.1.0"
 description = "Align radar profiles with the sectors of a counted hierarchy, with Matplotlib and optional Plotly output."
 readme = "README.md"
@@ -25,9 +25,9 @@ interactive = ["plotly>=5.16"]
 test = ["pytest>=8", "hypothesis>=6", "plotly>=5.16"]
 
 [project.urls]
-Source = "https://github.com/diamondten8/radarsunburst_py"
-Issues = "https://github.com/diamondten8/radarsunburst_py/issues"
-"R package" = "https://github.com/diamondten8/radarsunburst"
+Source = "https://github.com/GourmaryLlis/radarsunburst_py"
+Issues = "https://github.com/GourmaryLlis/radarsunburst_py/issues"
+"R package" = "https://github.com/GourmaryLlis/radarsunburst"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/radarsunburst", "src/radarsunburst_py"]

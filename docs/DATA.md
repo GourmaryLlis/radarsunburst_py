@@ -1,14 +1,14 @@
 # Example data and provenance
 
 The four tables are copies of the corresponding CSV inputs of
-[R radarsunburst 0.7.1](https://github.com/diamondten8/radarsunburst/tree/82a2be0/data-raw).
+[R radarsunburst 0.7.1](https://github.com/GourmaryLlis/radarsunburst/tree/82a2be0/data-raw).
 `rs.load_dataset("tickets")` and `rs.radar_tickets` each return a fresh pandas DataFrame.
 
 | Table | Rows | Interpretation |
 | --- | ---: | --- |
 | `radar_tickets` | 1,000 | Fictional support tickets. Each 0/100 flag averages to the percentage meeting the target. |
 | `radar_school` | 18 | Fictional tasks, with two class scores. Service has no subgroups. |
-| `radar_sunburst_demo` | 40 | Fictional projects for the grouped layout. The [input table](https://github.com/diamondten8/radarsunburst/blob/82a2be0/inst/extdata/demo_data.csv) includes unused covariates. |
+| `radar_sunburst_demo` | 40 | Fictional projects for the grouped layout. The [input table](https://github.com/GourmaryLlis/radarsunburst/blob/82a2be0/inst/extdata/demo_data.csv) includes unused covariates. |
 | `radar_enrichment` | 28 | Calculated results with abbreviated display labels. Includes one empty branch. |
 
 ## Lung tissue example
