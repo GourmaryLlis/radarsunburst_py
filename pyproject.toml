@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "radarsunburst"
-version = "0.1.0"
+version = "0.1.1"
 description = "Align radar profiles with the sectors of a counted hierarchy, with Matplotlib and optional Plotly output."
 readme = "README.md"
 requires-python = ">=3.10"

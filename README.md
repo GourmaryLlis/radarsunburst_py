@@ -43,8 +43,11 @@ or its alias `radarsunburst_py`.
 ```python
 import radarsunburst as rs
 
-p = rs.radar_sunburst(rs.radar_school, ["A", "B"], hierarchy="subject", orientation="horizontal")
-p.save("classes.png")
+p = rs.radar_sunburst(
+    rs.radar_tickets, ["reply", "solved"], hierarchy="category",
+    style="semicircle", orientation="inward", radar_limits=[0, 100],
+)
+p.save("tickets.png")
 ```
 
 Use `p.show()` for a window, `p.draw()` for a Matplotlib figure, or `p` as the
@@ -102,8 +105,6 @@ Run `python examples/gallery.py --html` from an installed checkout with Plotly.
 The [full examples](https://github.com/GourmaryLlis/radarsunburst_py/blob/main/examples/gallery.py)
 write four high-resolution PNGs and four standalone HTML files to `docs/images/`.
 Leave out `--html` for static images only.
-
-![Class scores by subject with uneven numbers of assessment items](https://raw.githubusercontent.com/GourmaryLlis/radarsunburst_py/main/docs/images/school.png)
 
 ## Compatibility and development
 

@@ -37,7 +37,7 @@ python -m twine check --strict dist/*
    artifact, checksums and cross-platform tests for the same commit.
 7. With release approval, select `testpypi` for a public trial. In a clean
    environment install dependencies from PyPI, then install the test wheel
-   with `python -m pip install --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: radarsunburst==0.1.0`.
+   with `python -m pip install --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: radarsunburst==0.1.1`.
    Confirm the version, import and gallery before selecting `pypi` for the
    production release. Each dispatch builds and tests its own distributions.
    Verify the final installation from PyPI in a fresh environment.
