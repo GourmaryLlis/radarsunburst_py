@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "radarsunburst-py"
+version = "0.1.0"
+description = "Align radar profiles with the sectors of a counted hierarchy, with Matplotlib and optional Plotly output."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Muyao Shen"}]
+keywords = ["radar", "sunburst", "hierarchy", "matplotlib", "plotly"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Scientific/Engineering :: Visualization",
+]
+dependencies = ["numpy>=1.24", "pandas>=2.0", "matplotlib>=3.7"]
+
+[project.optional-dependencies]
+interactive = ["plotly>=5.16"]
+test = ["pytest>=8", "hypothesis>=6", "plotly>=5.16"]
+
+[project.urls]
+Source = "https://github.com/diamondten8/radarsunburst_py"
+Issues = "https://github.com/diamondten8/radarsunburst_py/issues"
+"R package" = "https://github.com/diamondten8/radarsunburst"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/radarsunburst", "src/radarsunburst_py"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "examples", "docs/*.md", "LICENSE", "README.md", "pyproject.toml", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+[tool.ruff]
+line-length = 100
