@@ -38,6 +38,10 @@ class BuiltChart:
     )
     bounds: tuple = ()
 
+    @property
+    def overlays(self):
+        return self.summary.overlays
+
     def add(self, role, coords, **style):
         self.primitives.append(dict(role=role, xy=coords, **style))
 
@@ -100,12 +104,32 @@ def _radii(s, z, config):
         raise ValueError("metric_ring and show_metric_labels require group mode")
     if z["show_metric_labels"] and ring is None:
         raise ValueError("Supply metric_ring")
+    inner = config.get("inner_radius")
+    if inner is not None:
+        inner = number(inner, "inner_radius")
+        if inner < 0:
+            raise ValueError("inner_radius must be nonnegative")
+        if len(s.radar):
+            if s.layout == "root":
+                available = inner - z["radar_gap"]
+                if available <= 0 or (
+                    "radar_radius" in config and z["radar_radius"] > available + 1e-12
+                ):
+                    raise ValueError("inner_radius must accommodate radar_radius and radar_gap")
+                if "radar_radius" not in config:
+                    z["radar_radius"] = available
+            elif ring is None and "radar_radius" not in config:
+                if inner <= 0.08:
+                    raise ValueError("Use inner_radius > 0.08 or supply a smaller radar_radius")
+                z["radar_radius"] = inner - 0.08
     r = z["radar_radius"]
     if ring is not None and (len(ring) != 2 or not r < ring[0] < ring[1] < math.inf):
         raise ValueError("metric_ring must lie outside the radar")
     start = 0 if s.stat == "echofalse" else r + z["radar_gap"]
     if s.layout == "group":
         start = (ring[1] if ring is not None else r) + 0.08
+    if inner is not None:
+        start = inner
     boundaries = config.get("sunburst_radii")
     n = len(s.hierarchy)
     if boundaries is None:
@@ -114,12 +138,22 @@ def _radii(s, z, config):
             start, start + np.cumsum([widths[min(i, len(widths) - 1)] for i in range(n)])
         ]
     radii = np.asarray(boundaries, dtype=float)
-    if radii.shape != (n + 1,) or not np.isfinite(radii).all() or not (np.diff(radii) > 0).all():
-        raise ValueError(f"sunburst_radii must contain {n + 1} increasing finite numbers")
-    if s.layout == "root" and not math.isclose(radii[0], start, abs_tol=1e-10):
-        raise ValueError(f"First sunburst_radii boundary must equal {start:g}")
+    if (
+        radii.shape != (n + 1,)
+        or not np.isfinite(radii).all()
+        or radii[0] < 0
+        or (start > 0 and radii[0] == 0)
+        or not (np.diff(radii) > 0).all()
+    ):
+        raise ValueError(f"sunburst_radii must contain {n + 1} increasing finite nonnegative radii")
+    if (s.layout == "root" or inner is not None) and not math.isclose(
+        radii[0], start, abs_tol=1e-10
+    ):
+        raise ValueError(f"First sunburst_radii boundary must equal inner_radius ({start:g})")
     if s.layout == "group" and radii[0] <= (ring[1] if ring is not None else r):
-        raise ValueError("Overlapping rings")
+        raise ValueError("inner_radius must be outside the radar and metric_ring")
+    z["inner_radius"] = radii[0]
+    z["sunburst_radii"] = radii
     return radii
 
 
@@ -180,7 +214,7 @@ def _label(b, rec, inner, outer, extent, custom, config):
         )
 
 
-def _blocks(b, radii, config, channels, scales, updates):
+def _blocks(b, radii, config, channels, scales, updates, extent):
     s, z = b.summary, b.style
     unknown = set(updates) - set(s.nodes.id) - {""}
     if unknown:
@@ -257,7 +291,7 @@ def _blocks(b, radii, config, channels, scales, updates):
                 b.add(
                     "borders", np.asarray(parts[side]), colour=edge, linewidth=width, linetype=line
                 )
-        _label(b, rec, inner, outer, radii[-1], item, config)
+        _label(b, rec, inner, outer, extent, item, config)
 
 
 def _radar(b, radii, config, offset):
@@ -392,10 +426,8 @@ def _radar(b, radii, config, offset):
     spoke = 0 if circle else offset - s.span / 2
     for v in ticks:
         pad = 0.05 * radii[-1]
-        pos = xy(
-            spoke,
-            min(radius(v), r - 0.03 * radii[-1]) if circle and s.layout == "root" else radius(v),
-        )
+        inset = min(0.08 * r, 0.03 * radii[-1])
+        pos = xy(spoke, min(radius(v), r - inset) if circle and s.layout == "root" else radius(v))
         pos += (
             np.array([0.035 * r, 0]) if circle else [-pad * math.cos(spoke), pad * math.sin(spoke)]
         )
@@ -409,7 +441,7 @@ def _radar(b, radii, config, offset):
         )
 
 
-def build(s, config, theme, channels, scales, updates, labs):
+def build(s, config, theme, channels, scales, updates, labs, data, overlays):
     z = {
         "label_colour": "white",
         "border_width": 0.55,
@@ -434,10 +466,8 @@ def build(s, config, theme, channels, scales, updates, labs):
     z.update(config)
     if z["polar_grid"] == "auto":
         z["polar_grid"] = theme.get("polar_grid", "auto")
-    z.setdefault(
-        "radar_gap",
-        0 if config.get("sunburst_radii") is not None else z.get("gap", 0) * z["radar_radius"],
-    )
+    explicit = config.get("sunburst_radii") is not None or config.get("inner_radius") is not None
+    z.setdefault("radar_gap", 0 if explicit else z.get("gap", 0) * z["radar_radius"])
     for k in (
         "label_size",
         "metric_label_size",
@@ -477,14 +507,22 @@ def build(s, config, theme, channels, scales, updates, labs):
         raise TypeError("label_family must be a string")
     _fontface(z["label_face"])
     radii = _radii(s, z, config)
+    if config.get("inner_radius") is not None or overlays:
+        s.inner_radius = radii[0]
+        s.sunburst_radii = tuple(radii)
     offset = math.radians(s.rotation)
     legend = config.get("legend", "bottom" if z["preset"] == "report" else "right")
     if legend not in ("bottom", "right", "none", False):
         raise ValueError("Use legend='right', 'bottom' or 'none'")
     b = BuiltChart(s, z, labs, legend)
+    outer = radii[-1]
+    if overlays:
+        from .overlays import add_overlays
+
+        outer = max(outer, add_overlays(b, data, radii, overlays))
     if len(s.radar):
         _radar(b, radii, config, offset)
-    _blocks(b, radii, config, channels, scales, updates)
+    _blocks(b, radii, config, channels, scales, updates, outer)
     order = [
         "bands",
         "grid",
@@ -493,6 +531,7 @@ def build(s, config, theme, channels, scales, updates, labs):
         "metric_ring",
         "blocks",
         "borders",
+        "overlays",
         "area",
         "lines",
         "points",
@@ -500,12 +539,12 @@ def build(s, config, theme, channels, scales, updates, labs):
         "metric_labels",
         "labels",
     ]
-    b.primitives.sort(key=lambda i: order.index(i["role"]))
-    bounds = xy(np.linspace(offset - s.span / 2, offset + s.span / 2, 721), radii[-1])
+    b.primitives.sort(key=lambda i: order.index("overlays" if "overlay" in i else i["role"]))
+    bounds = xy(np.linspace(offset - s.span / 2, offset + s.span / 2, 721), outer)
     bounds = np.vstack([bounds, [[0, 0]]])
     if z["polar_grid"] == "full" and len(s.radar):
         bounds = np.vstack([bounds, np.array([[-1, -1], [1, 1]]) * z["radar_radius"]])
-    pad = radii[-1] * (0.035 if s.style == "circle" else 0.087)
+    pad = outer * (0.035 if s.style == "circle" else 0.087)
     b.bounds = tuple(zip(bounds.min(axis=0) - pad, bounds.max(axis=0) + pad))
     if legend in (False, "none"):
         b.guides.clear()

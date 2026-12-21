@@ -3,14 +3,15 @@
 from html import escape
 
 import numpy as np
-from matplotlib.colors import to_rgb
 
 from .chart import ggplot_build
+from .rules import rgba_with_opacity
 
 
 def _rgba(col, opacity):
-    r, g, b = np.rint(np.array(to_rgb(col)) * 255).astype(int)
-    return f"rgba({r},{g},{b},{opacity:.6g})"
+    *rgb, alpha = rgba_with_opacity(col, opacity)
+    r, g, b = np.rint(np.array(rgb) * 255).astype(int)
+    return f"rgba({r},{g},{b},{alpha:.6g})"
 
 
 def _html(value):
@@ -104,15 +105,29 @@ def radar_sunburstly(p, width=None, height=None, *, text=None, **layout):
             "showlegend": False,
             "hoverinfo": "skip",
         }
-        if role == "blocks":
+        if role == "blocks" or ("overlay" in item and "fill" in item):
             kw["x"].append(kw["x"][0])
             kw["y"].append(kw["y"][0])
         if "series" in item:
             kw["legendgroup"] = "series:" + str(item["series"])
         if "fill" in item:
             kw.update(fill="toself", fillcolor=_rgba(item["fill"], item.get("alpha", 1)))
-            if role == "blocks":
+            if role == "blocks" or "overlay" in item:
                 kw.update(hoveron="fills", hoverinfo="text", text=hover(item["tooltip"]), name="")
+        if "overlay" in item:
+            line["color"] = _rgba(col, item["alpha"])
+            if "marker" in item:
+                kw.update(
+                    mode="markers",
+                    text=hover(item["tooltip"]),
+                    hoverinfo="text",
+                    name="",
+                    marker={
+                        "color": _rgba(item["marker"], item["alpha"]),
+                        "size": item["size"] * 3.6 * scale,
+                        "line": {"color": line["color"], "width": line["width"]},
+                    },
+                )
         if role == "points":
             kw.update(
                 mode="markers",

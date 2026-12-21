@@ -1,9 +1,10 @@
 """Matplotlib adapter for the common geometry."""
 
-from matplotlib import colors as mc
 from matplotlib.font_manager import fontManager
 from matplotlib.lines import Line2D
 from matplotlib.patches import Polygon, Rectangle
+
+from .rules import rgba_with_opacity
 
 MM = 72 / 25.4
 LINES = {
@@ -175,11 +176,24 @@ def draw(b, ax, figsize, dpi):
         width = item.get("linewidth", 0) * MM * scale
         line = LINES[item.get("linetype", "solid")]
         layer = i + 1
-        if "fill" in item:
+        if "overlay" in item:
+            col = rgba_with_opacity(col, item["alpha"])
+        if "marker" in item:
+            ax.plot(
+                *pts.T,
+                linestyle="none",
+                marker="o",
+                markerfacecolor=rgba_with_opacity(item["marker"], item["alpha"]),
+                markeredgecolor=col,
+                markeredgewidth=width,
+                markersize=item["size"] * MM * scale,
+                zorder=layer,
+            )
+        elif "fill" in item:
             ax.add_patch(
                 Polygon(
                     pts,
-                    facecolor=mc.to_rgba(item["fill"], item.get("alpha", 1)),
+                    facecolor=rgba_with_opacity(item["fill"], item.get("alpha", 1)),
                     edgecolor=col if width else "none",
                     linewidth=width,
                     linestyle=line,

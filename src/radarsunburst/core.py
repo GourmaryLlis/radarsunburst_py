@@ -7,7 +7,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from inspect import signature
 from numbers import Real
 
@@ -19,6 +19,28 @@ def number(x, name):
     if isinstance(x, bool) or not isinstance(x, Real) or not math.isfinite(x):
         raise ValueError(f"{name} must be a finite number")
     return float(x)
+
+
+def value_limits(auto, ylim=None, ymin=None, ymax=None, *, radar_limits=None):
+    """Resolve optional paired or one-sided data bounds without clipping observations."""
+    if radar_limits is not None and any(v is not None for v in (ylim, ymin, ymax)):
+        raise ValueError("Supply radar_limits, ylim or ymin/ymax separately")
+    if ylim is not None and (ymin is not None or ymax is not None):
+        raise ValueError("Use either ylim or ymin/ymax")
+    name = "radar_limits" if radar_limits is not None else "ylim"
+    pair = radar_limits if radar_limits is not None else ylim
+    if pair is not None:
+        try:
+            low, high = pair
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"{name} must contain two numbers") from e
+        lo, hi = number(low, name), number(high, name)
+    else:
+        lo = number(ymin, "ymin") if ymin is not None else auto[0]
+        hi = number(ymax, "ymax") if ymax is not None else auto[1]
+    if not 0 < hi - lo < math.inf:
+        raise ValueError(f"{name} must have increasing finite bounds (ymin < ymax)")
+    return lo, hi
 
 
 def names(x, name="path"):
@@ -289,10 +311,10 @@ def _layout(columns, roots, radius, style, span, offset, orders, widths, branch,
                     "midpoint": (a + end) / 2 + offset,
                     "degrees": math.degrees(end - a),
                 }
-                for field, (arr, numeric) in channels.items():
+                for channel, (arr, numeric) in channels.items():
                     v = arr[ix]
                     v = v[pd.notna(v)]
-                    node[field] = (np.mean(v) if numeric else mode(v)) if len(v) else np.nan
+                    node[channel] = (np.mean(v) if numeric else mode(v)) if len(v) else np.nan
                 result.append(node)
                 next_level[child] = (ix, a, end)
                 a = end
@@ -321,6 +343,9 @@ class Summary:
     group_order: list
     root_order: list
     n: int
+    inner_radius: float | None = None
+    sunburst_radii: tuple | None = None
+    overlays: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def __getitem__(self, key):
         return getattr(self, key)
@@ -342,12 +367,20 @@ def radar_sunburst_data(
     fandegree=None,
     rotation=0,
     *,
+    ylim=None,
+    ymin=None,
+    ymax=None,
     _orders=None,
     _widths=None,
     _override=None,
     _channels_map=None,
 ):
-    """Return scores, angles in clockwise radians and a table of counted paths."""
+    """Return scores, angles in clockwise radians and a table of counted paths.
+
+    Set the numeric radar domain with ylim=(low, high), radar_limits=(low, high)
+    or one or both of ymin and ymax. An omitted end keeps its automatic bound.
+    All values used by the radar must fall inside the domain.
+    """
     if not isinstance(data, pd.DataFrame):
         raise TypeError("data must be a pandas DataFrame")
     if data.empty:
@@ -438,16 +471,18 @@ def radar_sunburst_data(
             + step * np.arange(len(metrics))
             + (0 if style == "circle" else (step - span) / 2)
         )
-    if radar_limits is None:
-        if values.size:
-            lo, hi = float(values.min()), float(values.max())
-            pad = (hi - lo) * 0.05 if hi != lo else max(1, abs(lo) * 0.05)
-            radar_limits = (lo - pad, hi + pad)
-        else:
-            radar_limits = (0, 1)
-    lo, hi = (number(v, "radar_limits") for v in radar_limits)
-    if not 0 < hi - lo < math.inf or (values.size and (values.min() < lo or values.max() > hi)):
-        raise ValueError("radar_limits must increase and contain all plotted scores")
+    if values.size:
+        lo, hi = float(values.min()), float(values.max())
+        pad = (hi - lo) * 0.05 if hi != lo else max(1, abs(lo) * 0.05)
+        auto = (lo - pad, hi + pad)
+    else:
+        auto = (
+            0 if ymax is None else min(0, number(ymax, "ymax") - 1),
+            1 if ymin is None else max(1, number(ymin, "ymin") + 1),
+        )
+    lo, hi = value_limits(auto, ylim, ymin, ymax, radar_limits=radar_limits)
+    if values.size and (values.min() < lo or values.max() > hi):
+        raise ValueError("radar_limits (ylim, ymin/ymax) must contain all plotted scores")
     return Summary(
         radar,
         nodes,

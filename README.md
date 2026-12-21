@@ -28,10 +28,10 @@ No R installation or data downloads at plot time. After publication on PyPI, ins
 python -m pip install "radarsunburst[interactive]"
 ```
 
-For the development version, install from GitHub.
+For the new polar layers, install this development branch from GitHub.
 
 ```bash
-python -m pip install "radarsunburst[interactive] @ git+https://github.com/GourmaryLlis/radarsunburst_py.git"
+python -m pip install "radarsunburst[interactive] @ git+https://github.com/GourmaryLlis/radarsunburst_py.git@codex/polar-geoms"
 ```
 
 Omit `[interactive]` for static output. From a local checkout, `python -m pip install .`
@@ -85,6 +85,35 @@ fig.show()
 Hover over a block to see its count, path and shares. Click a radar series in
 the legend to hide or restore it. The sector swatches are reading keys.
 
+## Use petals and bars with the same ticket data
+
+The petals show the percentage of each category answered within an hour.
+The bars show the percentage solved within a day for each terminal path.
+Here, bars start at the edge of their own branch. Set `align_zero=True`
+to line them up at the outermost ring.
+
+```python
+import radarsunburst as rs
+
+p = (
+    rs.ggplot(rs.radar_tickets, rs.aes(hierarchy=["category", "issue", "detail"]))
+    + rs.geom_radsun(stat="NA", inner_radius=1.6)
+    + rs.geom_flower(rs.aes(value="reply"), ylim=[0, 100])
+    + rs.flower_manual(path="Delivery", bend=0.7, curvature=0.9)
+    + rs.geom_polarbar(rs.aes(value="solved"), ylim=[0, 100], align_zero=False)
+)
+p.save("ticket-rates.png")
+print(rs.radsun_extract(p, "overlays")[["geom", "path", "value", "baseline"]])
+```
+
+Use `geom_polarstackbar` for contributions by subgroup,
+`geom_polarlollipop` for individual summary points and `geom_polarboxplot`
+for distributions. Each can draw into the centre, out from it, or beyond
+the last occupied ring. The [API guide](docs/API.md#petals-and-polar-layers)
+covers the mappings, statistics and path controls.
+Run `python examples/polar.py output` in an installed checkout to save all
+five examples as PNGs. Add `--html` for interactive copies.
+
 ## Enrichment example
 
 ![Five subcategories with two pathways each and an outer ring of filtered gene hits](https://raw.githubusercontent.com/GourmaryLlis/radarsunburst_py/main/docs/images/enrichment.png)
@@ -108,9 +137,9 @@ Leave out `--html` for static images only.
 
 ## Compatibility and development
 
-This is a native port of [R radarsunburst 0.7.1](https://github.com/GourmaryLlis/radarsunburst).
-The 45 R export names are available in Python. Its lightweight `ggplot` syntax
-builds a Python Chart. Arbitrary ggplot2 or plotnine layers cannot be added.
+This is a native port of [R radarsunburst](https://github.com/GourmaryLlis/radarsunburst).
+Its lightweight `ggplot` syntax builds a Python Chart. Arbitrary ggplot2 or
+plotnine layers cannot be added.
 Fonts, tick placement, legends and exact pixels depend on the backend.
 Numerical regression tests compare six layouts with output generated in R.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from dataclasses import dataclass, replace
 from io import BytesIO
+from typing import NamedTuple
 
 import pandas as pd
 
@@ -20,6 +21,7 @@ _RENDER_ARGS = {
     "metric_fill",
     "metric_colors",
     "radar_radius",
+    "inner_radius",
     "metric_ring",
     "sunburst_radii",
     "label_size",
@@ -47,7 +49,10 @@ _RENDER_ARGS = {
     "legend",
 }
 _CHANNELS = {"sunburst_fill", "sunburst_alpha", "sunburst_colour"}
+_POLAR = {"polar_value", "polar_stack"}
 _ALIASES = {
+    "value": "polar_value",
+    "stack": "polar_stack",
     "sunburst_fil": "sunburst_fill",
     "sunburst_col": "sunburst_colour",
     "sunburst_color": "sunburst_colour",
@@ -56,6 +61,13 @@ _ALIASES = {
     "label_color": "label_colour",
     "border_color": "border_colour",
 }
+
+
+class _Overlay(NamedTuple):
+    kind: str
+    mapping: dict
+    options: dict
+    paths: dict
 
 
 def _normalize(options):
@@ -69,9 +81,13 @@ def _normalize(options):
 
 
 def aes(**kwargs):
-    """Map metrics, hierarchy, stat and optional fill, border and opacity columns."""
+    """Map metrics, hierarchy, stat and optional sunburst or polar columns.
+
+    Map polar_value and polar_stack on the chart or value and stack on an
+    added geom. Column names and callables taking the current DataFrame work.
+    """
     args = _normalize(kwargs)
-    extra = args.keys() - _CHANNELS - {"metrics", "hierarchy", "stat"}
+    extra = args.keys() - _CHANNELS - _POLAR - {"metrics", "hierarchy", "stat"}
     if extra:
         raise ValueError(f"Unknown mapping: {extra}")
     return args
@@ -95,7 +111,11 @@ def labs(
 
 
 def geom_radsun(mapping=None, metrics=None, group=None, hierarchy=None, *, data=None, **kwargs):
-    """Create the radar and hierarchy layer to add to a ggplot specification."""
+    """Create the radar and hierarchy layer to add to a ggplot specification.
+
+    inner_radius fixes the first ring boundary, including with a hidden radar.
+    Set ylim=(low, high) or ymin and/or ymax to control the numeric radar domain.
+    """
     if isinstance(mapping, pd.DataFrame):
         if data is not None:
             raise ValueError("Duplicate data")
@@ -112,7 +132,7 @@ def geom_radsun(mapping=None, metrics=None, group=None, hierarchy=None, *, data=
     local = aes(**(mapping or {}))
     if local.keys() & options.keys():
         raise ValueError("Duplicate local mapping")
-    extra = options.keys() - _DATA_ARGS - _RENDER_ARGS - _CHANNELS
+    extra = options.keys() - _DATA_ARGS - _RENDER_ARGS - _CHANNELS - _POLAR
     if extra:
         raise TypeError(f"Unknown arguments: {extra}")
     return Rule("layer", {**local, **options})
@@ -131,6 +151,8 @@ class Chart:
             if self.has_layer:
                 raise ValueError("Only one geom_radsun per chart")
             return replace(self, options={**self.options, **rule.value}, has_layer=True)
+        if rule.kind in ("overlay", "overlay_style") and not self.has_layer:
+            raise ValueError(f"Add geom_radsun() before geom_{rule.key}() or its manual rules")
         return replace(self, rules=(*self.rules, rule))
 
     def build(self):
@@ -184,6 +206,11 @@ def radar_sunburst(data, metrics=None, group=None, hierarchy=None, *, theme=None
     Each row counts once. A missing child ends that path. The default statistic
     is the mean within each root. Provide radar_limits for comparable plots.
     Set stat="NA" to leave a hole or stat="echofalse" for a pure sunburst.
+    Set inner_radius to fix the starting radius even with a hidden radar.
+    A visible radar fills that space less an explicit radar_gap, unless a
+    smaller radar_radius is supplied. Use ylim=(low, high) or one or both of
+    ymin and ymax as alternatives to radar_limits. Additional polar layers
+    may be added with + after this call.
     Explicit group selects the legacy layout with evenly spaced metric axes.
 
     The returned Chart can be modified with +, inspected with .build(), saved
@@ -211,6 +238,8 @@ def ggplot_build(chart):
     params = {k: v for k, v in chart.options.items() if k in _DATA_ARGS}
     channels = {k: v for k, v in chart.options.items() if k in _CHANNELS}
     config = {k: v for k, v in chart.options.items() if k in _RENDER_ARGS}
+    polar = {k: v for k, v in chart.options.items() if k in _POLAR}
+    overlays = []
     settings = {
         "theme": theme_radar_sunburst().value,
         "override": None,
@@ -221,7 +250,17 @@ def ggplot_build(chart):
         "labs": {},
     }
     for rule in chart.rules:
-        if rule.kind in ("order", "width", "scales"):
+        if rule.kind == "overlay":
+            mapping, options = rule.value
+            overlays.append(_Overlay(rule.key, {**polar, **mapping}, options.copy(), {}))
+        elif rule.kind == "overlay_style":
+            layer = next((v for v in reversed(overlays) if v.kind == rule.key), None)
+            if layer is None:
+                raise ValueError(f"Add geom_{rule.key}() before its manual rules")
+            for path, values in rule.value.items():
+                target = layer.paths.setdefault(path, {}) if path else layer.options
+                target.update(values)
+        elif rule.kind in ("order", "width", "scales"):
             settings[rule.kind][rule.key] = rule.value
         elif rule.kind == "nodes":
             for key, style in rule.value.items():
@@ -245,11 +284,18 @@ def ggplot_build(chart):
         settings["scales"],
         settings["nodes"],
         settings["labs"],
+        params["data"],
+        overlays,
     )
 
 
 def radsun_extract(x, what="summary"):
-    """Read summary, nodes, points, or the zero-based layer table."""
+    """Read summary, nodes, points, overlays, or the zero-based layer table.
+
+    The overlays table has a row per rendered path, position and stack part.
+    It records values before scaling, radial endpoints, angular bounds in
+    radians clockwise from twelve o'clock and box statistics where relevant.
+    """
     b = ggplot_build(x)
     if what == "summary":
         return b.summary
@@ -257,6 +303,8 @@ def radsun_extract(x, what="summary"):
         return b.summary.nodes.copy()
     if what == "points":
         return b.points.copy()
+    if what == "overlays":
+        return b.overlays.copy()
     if what == "layers":
         return pd.DataFrame({"index": range(len(b.roles)), "role": b.roles})
-    raise ValueError("Choose summary, nodes, points or layers")
+    raise ValueError("Choose summary, nodes, points, overlays or layers")

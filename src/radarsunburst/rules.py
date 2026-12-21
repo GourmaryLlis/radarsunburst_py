@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from matplotlib.colors import LinearSegmentedColormap, to_hex, to_rgb
+from matplotlib.colors import LinearSegmentedColormap, to_hex, to_rgb, to_rgba
 
 from .core import names, number, path_id
 
@@ -211,13 +211,22 @@ def sunburst_text_manual(**kwargs):
 sunburst_label_manual = sunburst_font_manual = sunburst_size_manual = sunburst_text_manual
 
 
-def color(v):
+def color(v, *, keep_alpha=False):
     if isinstance(v, str) and re.fullmatch("gr[ae]y[0-9]{1,3}", v):
         v = str(int(v[4:]) / 100)
-    return to_hex(v, keep_alpha=False)
+    if keep_alpha and isinstance(v, str) and v.lower() == "transparent":
+        v = "none"
+    code = to_hex(v, keep_alpha=keep_alpha)
+    return code[:-2] if keep_alpha and code.endswith("ff") else code
 
 
-def palette(colors, keys, default):
+def rgba_with_opacity(col, opacity):
+    """Multiply alpha instead of replacing the opacity encoded in a colour."""
+    r, g, b, a = to_rgba(col)
+    return r, g, b, a * opacity
+
+
+def palette(colors, keys, default, *, keep_alpha=False):
     if not len(keys):
         return {}
     if colors is None:
@@ -234,7 +243,7 @@ def palette(colors, keys, default):
         colors = [colors] * len(keys)
     if len(colors) != len(keys):
         raise ValueError(f"Expected {len(keys)} colours")
-    return {k: color(c) for k, c in zip(keys, colors)}
+    return {k: color(c, keep_alpha=keep_alpha) for k, c in zip(keys, colors)}
 
 
 # sRGB <-> CIE Lab, D65. Interpolate stops in the same space as ggplot2.
