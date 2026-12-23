@@ -18,7 +18,18 @@ _STYLE = {
     "height": None,
 }
 _SHAPE = {"curvature": 0.65, "bend": 0.55, "tip": 0.5}
-_PLACEMENT = {"inner_in": False, "inner_out": False, "outer_out": True, "align_zero": True}
+_PLACEMENT = {
+    "flower": {"levels": "all", "origin": "rim", "allow_overlap": False},
+    "polarbar": {"inner_out": False, "outer_out": True, "base_radius": None, "align_zero": True},
+    "polarstackbar": {"base_radius": None},
+    "polarlollipop": {"align_zero": True},
+    "polarboxplot": {
+        "inner_out": False,
+        "outer_out": True,
+        "base_radius": None,
+        "align_zero": True,
+    },
+}
 _LINES = ("blank", "solid", "dashed", "dotted", "dotdash", "longdash", "twodash")
 _ALIASES = {"col": "color", "colour": "color", "fil": "fill"}
 
@@ -26,7 +37,7 @@ _ALIASES = {"col": "color", "colour": "color", "fil": "fill"}
 def _style_fields(kind):
     fields = _STYLE.copy()
     if kind == "flower":
-        fields.update(_SHAPE, width=0.85)
+        fields.update(_SHAPE, width=1.0)
     if kind in ("polarlollipop", "polarboxplot"):
         fields.update(size=1.6, color="#283142")
     if kind == "polarboxplot":
@@ -38,10 +49,9 @@ def _style_fields(kind):
     return fields
 
 
-def _validate(style):
+def _validate(kind, style):
     for k, v in style.items():
         if k in (
-            "inner_in",
             "inner_out",
             "outer_out",
             "align_zero",
@@ -58,8 +68,14 @@ def _validate(style):
             raise ValueError(f"{k} must be nonnegative")
         if (k == "size" or (k == "height" and v is not None)) and number(v, k) <= 0:
             raise ValueError(f"{k} must be positive")
-        if k == "value" and v is not None:
-            number(v, k)
+        if k == "value" and v is not None and number(v, k) < 0 and kind != "flower":
+            raise ValueError(f"{kind}_manual requires a nonnegative value for outward marks")
+        if k == "base_radius" and v is not None:
+            base = number(v, k)
+            if kind != "polarbar" and base <= 0:
+                raise ValueError(f"geom_{kind} needs a positive base_radius for an inner circle")
+            if base < 0:
+                raise ValueError("base_radius must be nonnegative")
         if k in ("fill", "color") and not (k == "fill" and v is None):
             try:
                 style[k] = color(v, keep_alpha=True)
@@ -72,8 +88,8 @@ def _validate(style):
                 raise ValueError(f"Unknown linetype {v!r}")
         if k == "stat" and v is not None and statistic(v)[1] is None:
             raise ValueError("Select a numeric stat for an overlay, e.g. 'mean' or 'n'")
-        if k == "origin" and v not in ("center", "rim"):
-            raise ValueError("origin must be 'center' or 'rim'")
+        if k == "origin" and (not isinstance(v, str) or v != "rim"):
+            raise ValueError("Petals grow from the sector arc. Use origin='rim'")
     return style
 
 
@@ -88,10 +104,7 @@ def _layer(kind, mapping, options):
         raise ValueError(f"geom_{kind} accepts only these mappings: {sorted(allowed)}")
     defaults = _style_fields(kind)
     defaults.update(ylim=None, ymin=None, ymax=None)
-    if kind == "flower":
-        defaults.update(levels=1, origin="center", allow_overlap=False)
-    else:
-        defaults.update(_PLACEMENT)
+    defaults.update(_PLACEMENT[kind])
     if kind == "polarstackbar":
         defaults["stack_fills"] = None
     supplied = {}
@@ -103,21 +116,32 @@ def _layer(kind, mapping, options):
             raise TypeError(f"Invalid or duplicate geom_{kind} option {arg!r}")
         supplied[key] = v
     defaults.update(supplied)
-    return Rule("overlay", (mapping, _validate(defaults)), kind)
+    _validate(kind, defaults)
+    if kind in ("polarbar", "polarboxplot"):
+        has_base = defaults["base_radius"] is not None
+        inner = supplied.get("inner_out", has_base)
+        outer = supplied.get("outer_out", not inner)
+        if has_base and not inner:
+            raise ValueError("base_radius needs inner_out=True or an omitted inner_out")
+        if not (inner or outer):
+            raise ValueError("Enable inner_out or outer_out. Use show=False to hide a layer")
+        defaults.update(inner_out=inner, outer_out=outer)
+    return Rule("overlay", (mapping, defaults), kind)
 
 
 def geom_flower(mapping=None, **options):
     """Draw outward petals at selected hierarchy levels with the chart's rows.
 
     Map aes(value="score") or use the first metric, falling back to row
-    counts. stat accepts a radar statistic or callable. levels=1 selects
-    the root ring, a sequence selects several rings and "all" selects all.
-    origin="center" draws from the centre, bounded by inner_radius unless
-    allow_overlap=True. origin="rim" starts outside the deepest descendant
-    or at the selected rim when overlap is allowed. Set height in radius units.
-    curvature=0.65 controls angular spread, bend=0.55 locates the control
-    points radially and tip=0.5 locates the apex within the selected width.
-    Set width (0.85), fill, color, linewidth, linetype, alpha and show here
+    counts. stat accepts a radar statistic or callable. levels="all" (default)
+    draws on exposed arcs of all rings. Supply a depth or sequence to restrict
+    them. A parent with children contributes only its terminal rows and their
+    free arc. Use allow_overlap=True for whole sectors and all their rows,
+    including those with children. Each petal starts at its own rim.
+    Width defaults to the full arc. Both sides curve to the tip with cubic
+    Bezier controls. curvature=0.65 sets angular curvature, bend=0.55 locates
+    the bend radially and tip=0.5 centres the apex. Height defaults to 0.9.
+    Set width, fill, color, linewidth, linetype, alpha and show here
     or by path with flower_manual. Use ylim or ymin/ymax for the data scale.
     Colour values accept "transparent", "none" and #RRGGBBAA. Layer alpha
     multiplies the opacity of each fill and outline separately.
@@ -128,8 +152,11 @@ def geom_flower(mapping=None, **options):
 def geom_polarbar(mapping=None, **options):
     """Draw annular bars using the current data and optional aes(value="score").
 
-    Independent switches enable inner_in (toward the centre), inner_out
-    (from the centre) and outer_out (beyond terminal sectors, default True).
+    By default bars start at the outermost ring. Set inner_out=True for
+    bars from the centre or supply base_radius to start at a smaller circle.
+    To draw both add outer_out=True. The inner range extends to inner_radius
+    unless a smaller height is specified. Bars and their lower scale bound
+    must be nonnegative.
     align_zero=False follows each branch's actual end. Set height in radius
     units, width as a fraction of each sector, and ylim or ymin/ymax in data
     units. stat accepts a radar statistic or callable. With no mapping the
@@ -142,19 +169,23 @@ def geom_polarbar(mapping=None, **options):
 
 
 def geom_polarstackbar(mapping=None, **options):
-    """Stack positive and negative values separately by aes(stack="group").
+    """Stack nonnegative values outward from an inner circle by aes(stack="group").
 
     Add value="score" in aes for sums (or choose stat), otherwise use the
     first metric or counts. stack_fills maps category names to colours.
-    See geom_polarbar for positions, height, width, limits and styles.
+    Set 0 < base_radius < inner_radius (default a quarter of inner_radius).
+    Limits must start at zero and include the largest sum. See geom_polarbar
+    for height, width and styles.
     """
     return _layer("polarstackbar", mapping, options)
 
 
 def geom_polarlollipop(mapping=None, **options):
-    """Draw stems and dots from the same mappings and options as geom_polarbar.
+    """Draw outward stems and dots along the outer rim of the sunburst.
 
     Set size for dots, color for strokes and fill for dot interiors.
+    Values and the lower bound must be nonnegative. See geom_polarbar for
+    mapping, stat, align_zero and limits.
     """
     return _layer("polarlollipop", mapping, options)
 
@@ -162,7 +193,10 @@ def geom_polarlollipop(mapping=None, **options):
 def geom_polarboxplot(mapping=None, **options):
     """Draw radial boxplots of raw aes(value="score") or first-metric rows.
 
-    Whiskers end at observed values within coef (default 1.5) times the IQR
+    Use the outer rim by default. Supply base_radius or set inner_out=True
+    for an inner circle. Its radius defaults to a quarter of inner_radius
+    and must be positive. Specify both inner_out=True and outer_out=True
+    to draw both. Whiskers end within coef (default 1.5) times the IQR
     from each quartile. Set outliers=False to omit outlier points and size
     for their diameter. See geom_polarbar for positions, limits and styles.
     """
@@ -186,7 +220,7 @@ def _manual(kind, kwargs):
         path = names(item.pop("path")) if "path" in item else ()
         if not item or (suffix and not path):
             raise ValueError("Each numbered suffix needs a path and style")
-        updates.setdefault(path, {}).update(_validate(item))
+        updates.setdefault(path, {}).update(_validate(kind, item))
     return Rule("overlay_style", updates, kind)
 
 

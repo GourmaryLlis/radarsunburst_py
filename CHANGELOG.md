@@ -6,9 +6,13 @@
   radar is hidden. Use `ylim`, `ymin` and `ymax` for radial value scales.
 - Add `geom_flower`, `geom_polarbar`, `geom_polarstackbar`, `geom_polarlollipop`
   and `geom_polarboxplot` to the Matplotlib and Plotly renderers.
-- Summarise rows from the chart's DataFrame, style marks by full path,
-  choose independent inner and outer positions and inspect their values
-  and radii with `radsun_extract(p, "overlays")`.
+- Anchor petals along their sectors' outer arcs. Each petal tapers to a
+  single tip. Choose exposed paths or allow overlap with child sectors.
+- Draw bars from the centre, an inner circle or the outside. Stacks require
+  an inner circle, boxes support an inner circle or the outside, and
+  lollipops use the outside. Set `base_radius` to size the inner circle.
+- Summarise rows from the chart's DataFrame, style marks by full path
+  and inspect their values and radii with `radsun_extract(p, "overlays")`.
 
 ## 0.1.1
 

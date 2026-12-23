@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from inspect import signature
+from math import isclose
 from numbers import Integral
 
 import numpy as np
@@ -16,7 +17,7 @@ from .scene import arc, xy
 
 def _index(data, hierarchy):
     """Keep terminal and inclusive row lists separate for internal nodes."""
-    inside, ending, depth = defaultdict(list), defaultdict(list), {}
+    inside, ending = defaultdict(list), defaultdict(list)
     columns = [_identifiers(data[name]) for name in hierarchy]
     for i, labels in enumerate(zip(*columns)):
         path = tuple(name for name in labels if name)
@@ -24,8 +25,7 @@ def _index(data, hierarchy):
         for level in range(1, len(path) + 1):
             prefix = path[:level]
             inside[prefix].append(i)
-            depth[prefix] = max(depth.get(prefix, 0), len(path))
-    return inside, ending, depth
+    return inside, ending
 
 
 def _column(data, spec, key):
@@ -69,8 +69,12 @@ def _inputs(kind, data, s, mapping):
 
 
 def _positions(kind, opts, max_level):
+    if kind == "polarstackbar":
+        return ["inner_out"], {1}
+    if kind == "polarlollipop":
+        return ["outer_out"], {1}
     if kind != "flower":
-        return [key for key in ("inner_in", "inner_out", "outer_out") if opts[key]], {1}
+        return [key for key in ("inner_out", "outer_out") if opts[key]], {1}
     selected = opts["levels"]
     if isinstance(selected, str) and selected == "all":
         levels = list(range(1, max_level + 1))
@@ -149,14 +153,13 @@ def _summaries(kind, data, idx, path, opts, inputs, colors):
         groups = defaultdict(list)
         for i in idx:
             groups[stacks[i]].append(i)
-        totals = {True: 0.0, False: 0.0}
+        end = 0.0
         for category in colors:
             if category not in groups:
                 continue
             value = _reduce(stat, values, data, groups[category], path, metric)
-            base = totals[value >= 0]
-            end = base + value
-            totals[value >= 0] = end
+            base = end
+            end += value
             yield {"value": value, "stack": category, "extremes": (base, end)}
     else:
         value = opts["value"]
@@ -165,7 +168,7 @@ def _summaries(kind, data, idx, path, opts, inputs, colors):
         yield {"value": value, "extremes": (value,)}
 
 
-def _limits(marks, opts):
+def _limits(kind, marks, opts):
     observed = [v for mark in marks for v in mark["extremes"]]
     if not np.isfinite(observed).all():
         raise ValueError("Non-finite polar values. Check cumulative sums and statistic inputs")
@@ -178,40 +181,43 @@ def _limits(marks, opts):
     if ymax is not None and ymin is None and (not observed or number(ymax, "ymax") == lo):
         lo = min(lo, number(ymax, "ymax") - 1)
     lo, hi = value_limits((lo, hi), opts["ylim"], ymin, ymax)
+    if kind in ("polarbar", "polarstackbar", "polarlollipop") and lo < 0:
+        raise ValueError(f"geom_{kind} needs a nonnegative lower limit for outward marks")
+    if kind == "polarstackbar" and lo != 0:
+        raise ValueError("Stack limits must start at zero")
     if observed and (min(observed) < lo or max(observed) > hi):
         raise ValueError("ylim or ymin/ymax must contain all plotted values and stack endpoints")
     return lo, hi
 
 
-def _placement(node, pos, opts, radii, deepest, max_level):
-    inner = radii[0]
-    overlap = opts.get("allow_overlap", False)
+def _placement(node, pos, opts, radii, max_level):
     height = opts["height"]
     if pos == "rim":
-        return radii[node.level if overlap else deepest], height or 0.55
+        return radii[node.level], height or 0.9
     if pos == "outer_out":
         return radii[max_level if opts["align_zero"] else node.level], height or 0.55
-    if pos == "center" and overlap:
-        return 0, height or radii[node.level]
-    if inner <= 0:
-        raise ValueError("Provide a positive inner_radius for inner marks or centre petals")
-    if pos == "center":
-        return 0, min(inner, height or inner)
-    if height is not None and height > inner:
-        raise ValueError("Inner polar height must fit inside inner_radius")
-    return (inner if pos == "inner_in" else 0), height or inner
+    base = opts["base_radius"]
+    available = radii[0] - base
+    if height is not None and height > available and not isclose(height, available, rel_tol=1e-8):
+        raise ValueError("Inner height must fit between base_radius and inner_radius")
+    return base, height or available
 
 
 def _marks(b, data, radii, index, layer):
     kind, mapping, defaults, paths = layer
     s = b.summary
-    inside, ending, depth = index
+    inside, ending = index
     if paths.keys() - inside.keys():
         raise ValueError(
             f"Unknown {kind} path: {paths.keys() - inside.keys()}. Supply the complete path"
         )
     max_level = int(s.nodes.level.max())
     positions, levels = _positions(kind, defaults, max_level)
+    if "inner_out" in positions:
+        if defaults["base_radius"] is None:
+            defaults = {**defaults, "base_radius": 0 if kind == "polarbar" else radii[0] / 4}
+        if defaults["base_radius"] >= radii[0]:
+            raise ValueError("base_radius must be smaller than a positive inner_radius")
     inputs = _inputs(kind, data, s, mapping)
     if inputs[2]:
         keys = list(dict.fromkeys(inputs[2]))
@@ -222,26 +228,26 @@ def _marks(b, data, radii, index, layer):
     else:
         colors = palette(b.style.get("blocks_colors"), s.root_order, b.style["blocks"])
     for pos in positions:
+        exposed = pos == "outer_out" or (pos == "rim" and not defaults["allow_overlap"])
         for node in s.nodes.itertuples(index=False):
             path = node.path
-            if pos == "outer_out":
-                if path not in ending:
-                    continue
-                rows = ending[path]
-            else:
-                if node.level not in levels:
-                    continue
-                rows = inside[path]
+            if pos != "outer_out" and node.level not in levels:
+                continue
+            if exposed and path not in ending:
+                continue
+            rows = ending[path] if exposed else inside[path]
             opts = {**defaults, **paths.get(path, {})}
             if not opts["show"]:
                 continue
-            origin, height = _placement(node, pos, opts, radii, depth[path], max_level)
+            origin, height = _placement(node, pos, opts, radii, max_level)
             if not np.isfinite(float(origin) + float(height)):
                 raise ValueError("Radial extent overflows. Reduce height or inner_radius")
             span = (node.end - node.start) * len(rows) / node.count
             pad = (1 - opts["width"]) * span / 2
             start, end = node.start + pad, node.start + span - pad
             for result in _summaries(kind, data, rows, path, opts, inputs, colors):
+                if kind in ("polarbar", "polarstackbar", "polarlollipop") and result["value"] < 0:
+                    raise ValueError(f"geom_{kind} requires a nonnegative value at path {path!r}")
                 stack = result.pop("stack", None)
                 fill = opts["fill"] or colors[stack if stack is not None else node.root]
                 yield dict(
@@ -263,16 +269,18 @@ def _marks(b, data, radii, index, layer):
 
 
 def _petal(start, end, r0, r1, opts):
-    # The two sides share base and tip. Work in angle-radius space so the
-    # whole petal stays inside its angular allocation, even on a wide fan.
+    # Each side starts on its own arc endpoint and converges on a shared tip.
+    # Use polar Beziers so a wide petal stays within its sector at every radius.
     t = np.linspace(0, 1, 65)
-    edge = 3 * t * (1 - t)
-    radius = r0 + (r1 - r0) * (edge * opts["bend"] + t**3)
-    center = 0.5 + (opts["tip"] - 0.5) * t**3
-    half = edge * opts["curvature"] / 2
-    left = xy(start + (end - start) * (center - half), radius)
-    right = xy(start + (end - start) * (center + half), radius)
-    return np.vstack([left, right[::-1]])
+    c1, c2 = t * (1 - t) ** 2, t**2 * (1 - t)
+    turn = c1 * (1 - opts["curvature"]) + c2 * (2 + opts["curvature"]) + t**3
+    rise = c1 * (2 * opts["bend"]) + c2 * (1 + 2 * opts["bend"]) + t**3
+    radius = r0 + (r1 - r0) * rise
+    tip = start + (end - start) * opts["tip"]
+    left = xy(start + (tip - start) * turn, radius)
+    right = xy(end + (tip - end) * turn, radius)
+    base, _ = arc(start, end, r0, r0)
+    return np.vstack([left, right[-2::-1], base[-2::-1]])
 
 
 def _draw(b, rec, lo, hi, layer):
@@ -280,7 +288,7 @@ def _draw(b, rec, lo, hi, layer):
     kind = rec["geom"]
     pos = rec["position"]
     value = rec["value"]
-    extent = rec["height"] * (-1 if pos == "inner_in" else 1)
+    extent = rec["height"]
 
     def radius(x):
         return rec["origin"] + extent * ((x - lo) / (hi - lo))
@@ -373,11 +381,11 @@ def add_overlays(b, data, radii, layers):
     records, outer = [], 0
     for i, layer in enumerate(layers, 1):
         marks = list(_marks(b, data, radii, index, layer))
-        lo, hi = _limits(marks, layer.options)
+        lo, hi = _limits(layer.kind, marks, layer.options)
         if layer.options.get("align_zero"):
             _align_zero(marks, lo, hi)
         for mark in marks:
-            if mark["position"] in ("outer_out", "rim", "center"):
+            if mark["position"] in ("outer_out", "rim"):
                 outer = max(outer, mark["origin"] + mark["height"])
             _draw(b, mark, lo, hi, i)
         records.extend(marks)

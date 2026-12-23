@@ -8,11 +8,14 @@ nonempty pandas DataFrame with unique, nonempty string column names.
 
 ```python
 import radarsunburst as rs
+
 d = rs.radar_tickets
-p = rs.radar_sunburst(d, ["reply", "solved"], hierarchy=["category", "issue"],
-                      radar_limits=[0, 100])
-q = (rs.ggplot(d, rs.aes(metrics=["reply", "solved"], hierarchy=["category", "issue"]))
-     + rs.geom_radsun(radar_limits=[0, 100]))
+p = rs.radar_sunburst(
+    d, ["reply", "solved"], hierarchy=["category", "issue"], radar_limits=[0, 100]
+)
+q = rs.ggplot(
+    d, rs.aes(metrics=["reply", "solved"], hierarchy=["category", "issue"])
+) + rs.geom_radsun(radar_limits=[0, 100])
 assert p.build().summary.radar.equals(q.build().summary.radar)
 ```
 
@@ -115,33 +118,38 @@ mappings across layers. Local mappings take precedence.
 import pandas as pd
 import radarsunburst as rs
 
-d = pd.DataFrame({
-    "team": ["A"] * 5 + ["B"] * 5 + ["C"] * 5,
-    "queue": ["chat", "phone", "chat", "phone", "chat"] * 3,
-    "minutes": [2, 4, 6, 8, 24, 3, 5, 6, 7, 9, 1, 3, 4, 5, 7],
-})
-base = (
-    rs.ggplot(d, rs.aes(hierarchy="team", polar_value="minutes"))
-    + rs.geom_radsun(stat="NA", inner_radius=1.4)
+d = pd.DataFrame(
+    {
+        "team": ["A"] * 5 + ["B"] * 5 + ["C"] * 5,
+        "queue": ["chat", "phone", "chat", "phone", "chat"] * 3,
+        "minutes": [2, 4, 6, 8, 24, 3, 5, 6, 7, 9, 1, 3, 4, 5, 7],
+    }
+)
+base = rs.ggplot(d, rs.aes(hierarchy="team", polar_value="minutes")) + rs.geom_radsun(
+    stat="NA", inner_radius=1.4
 )
 petals = (
-    base + rs.geom_flower(stat="p75", ymax=10)
+    base
+    + rs.geom_flower(stat="p75", ymax=10)
     + rs.flower_manual(path1="A", bend1=0.7, tip1=0.4, path2="C", fill2="teal")
 )
-bars = base + rs.geom_polarbar(inner_in=True, outer_out=False, stat="median")
+bars = base + rs.geom_polarbar(base_radius=0, stat="median")
+ring_bars = base + rs.geom_polarbar(base_radius=0.35)
+outer_bars = base + rs.geom_polarbar()
 stacks = base + rs.geom_polarstackbar(
-    rs.aes(stack="queue"), stack_fills={"chat": "teal", "phone": "orange"}
+    rs.aes(stack="queue"), base_radius=0.4, stack_fills={"chat": "teal", "phone": "orange"}
 )
-points = base + rs.geom_polarlollipop(inner_out=True, outer_out=False, size=3, ymax=12)
+points = base + rs.geom_polarlollipop(size=3, ymax=12)
+inner_boxes = base + rs.geom_polarboxplot(base_radius=0.4)
 boxes = base + rs.geom_polarboxplot(coef=1.5, outliers=True, height=1.4, width=0.5)
 print(rs.radsun_extract(boxes, "overlays")[["path", "lower", "middle", "upper"]])
 ```
 
 | Layer | What each mark measures |
 | --- | --- |
-| `geom_flower` | One outward petal per selected node. The default statistic is the mean. |
+| `geom_flower` | One outward petal per exposed sector arc at the selected levels. The default statistic is the mean. |
 | `geom_polarbar` | One annular bar per path. The default statistic is the mean. |
-| `geom_polarstackbar` | One segment per observed `stack` group. Values are summed by default. Positive and negative segments accumulate separately. |
+| `geom_polarstackbar` | One segment per observed `stack` group within each root. Values are summed by default. |
 | `geom_polarlollipop` | A stem and dot at a path's statistic, by default its mean. |
 | `geom_polarboxplot` | Sample quartiles, median and whiskers. Whiskers end at the most extreme observations within `coef` times the interquartile range of the box. |
 
@@ -156,46 +164,64 @@ and `data` provide context.
 
 Each layer has its own `ylim` or `ymin` and `ymax`. Automatic limits cover the
 data and zero, without padding. When every value is zero the range is `[0, 1]`.
-Limits must include the plotted values. For stacks, include zero and the
-positive and negative totals. Bars and lollipops start at zero or the nearest
-bound when zero falls outside the range. Petal height is measured from `ymin`.
+Limits must include the plotted values. Bars, stacks and lollipops require
+nonnegative summaries and nonnegative lower bounds, including manual values.
+Stacks require a zero lower bound and enough room for every cumulative total.
+Bars and lollipops start at zero or the specified positive lower bound.
+Petals and boxes accept signed data. Petal height is measured from `ymin`.
 
 ### Flower shape
 
-`levels=1` selects roots. Supply a list of one-based depths such as `[1, 3]`
-or `"all"`. With `origin="center"` each petal grows from the centre up to
-`inner_radius`. Set `allow_overlap=True` to let petals cover sectors, up to
-the selected ring's outer edge by default. With `origin="rim"` the petal
-starts beyond the deepest descendant of its node. Allowing overlap moves
-its base back to the node's own outer edge.
+Each petal grows from its sector's outer arc (`origin="rim"`). Two curved
+sides start at the ends of the arc and meet at a single tip. The arc follows
+the sector width. The tip's distance from that arc measures the statistic.
 
-`height` controls the available radial length in plot units. The outer
-default is 0.55. `width=0.85` sets the fraction of the sector used.
-`curvature=0.65` controls how far the Bézier control points spread across
-the sector, `bend=0.55` locates those points along the radius, and
-`tip=0.5` centres the tip between the angular
-edges. Width and curvature must be positive and at most one. Bend and tip
-range from zero to one.
+The default `levels="all"` includes exposed arcs at every depth. Use
+`levels=1` for roots or a list of one-based depths such as `[1, 3]`.
+With `allow_overlap=False`, each petal summarises rows ending at that path.
+If some records continue into child sectors, the petal uses the free part of
+the parent arc. A fully covered parent has no exposed arc. To draw a petal
+over its children, select its level and set `allow_overlap=True`. The base
+then spans the whole parent arc and its value includes all descendant rows.
+
+`height=0.9` sets the available radial length in plot units. `width=1`
+uses the full available arc. Reduce the width to add space between petals.
+`curvature=0.65` controls how far the sides bow, `bend=0.55` moves the
+bend along the radius, and `tip=0.5` centres the tip clockwise between the
+ends of the base. Width and curvature must be positive and at most one.
+Bend and tip range from zero to one.
 
 ### Bar, stack, lollipop and boxplot positions
 
-Enable any combination of the following switches. Both inner positions
-summarise all rows of each root. The outer position groups rows by the
-complete path where they actually end.
+All scales increase outwards. These are the supported starting positions.
 
-| Switch | Default | Direction |
-| --- | --- | --- |
-| `inner_in` | `False` | From the inner sunburst edge toward the centre |
-| `inner_out` | `False` | From the centre toward the inner edge |
-| `outer_out` | `True` | From the end of each branch outward |
+| Layer | From centre | From inner circle | Outside sunburst |
+| --- | --- | --- | --- |
+| `geom_polarbar` | `base_radius=0` | `base_radius=0.4` | Default |
+| `geom_polarstackbar` | — | Required, default radius is 25% of `inner_radius` | — |
+| `geom_polarboxplot` | — | `base_radius=0.4` | Default |
+| `geom_polarlollipop` | — | — | Only position |
 
-`align_zero=True` aligns the outer zero marks beyond the deepest occupied
-ring. For signed data they share the space needed by the tallest band's
-negative range, even if individual heights differ.
-Set `align_zero=False` to attach each band to its own branch. If a parent
-has both children and rows ending there, the latter use the free angular
-interval before its first child. Each row contributes to just one outer group.
-`height` defaults to the centre's radius for inner marks and 0.55 outside.
+Inner marks summarise all rows of each root. `inner_radius` on the chart
+sets the first sunburst boundary. The layer's `base_radius` sets the
+smaller circle where its scale begins and must be less than `inner_radius`.
+Only plain bars may start at zero. Inner `height` defaults to the available
+space, `inner_radius - base_radius`, and cannot exceed it.
+
+Bars and boxes accept `inner_out` and `outer_out`. Setting `base_radius`
+or `inner_out=True` selects the inner position. With no explicit radius,
+`inner_out=True` starts bars at zero and boxes at 25% of `inner_radius`.
+Add `outer_out=True` to draw both positions together. Use `show=False` to
+hide a layer. Stacks and lollipops have a single position and reject the
+two switches. Inward drawing is unsupported.
+
+Outer marks group rows by their complete terminal path. By default
+`align_zero=True` puts all outer groups on a common scale beyond the
+deepest occupied ring. Set `align_zero=False` to attach each group to
+its own branch. When rows end at a parent with children, they use the
+free angular interval before the first child. Each row contributes to one
+outer group. Stacks have no outer position and reject `align_zero`.
+Outer `height` defaults to 0.55.
 The default `width` is 0.8. Lollipop and outlier dots accept `size` in mm
 with a default of 1.6.
 
@@ -228,7 +254,9 @@ values keyed by root.
 `radsun_extract(p, "overlays")` returns one row per mark or stack segment.
 Read `geom`, `position`, `path`, `level`, `stack` and `value` for identities and
 summaries, `start` and `end` for clockwise angles in radians, `ymin` and
-`ymax` for data limits, and `baseline`, `r0` and `r1` for plotted radii.
+`ymax` for data limits, and `origin`, `baseline`, `r0` and `r1` for plotted
+radii. `origin` marks the lower limit of the radial scale. `position` is
+`rim` for petals, `inner_out` for inner marks and `outer_out` for outer marks.
 `from` and `to` give the data values at `r0` and `r1`. For boxes these
 are the quartiles. Boxplots also expose `whisker_min`, `lower`, `middle`,
 `upper`, `whisker_max` and `outliers`.
@@ -236,16 +264,18 @@ are the quartiles. Boxplots also expose `whisker_min`, `lower`, `middle`,
 ## Widths, order and local styles
 
 ```python
-p = (rs.radar_sunburst(rs.radar_tickets, "reply", hierarchy=["category","issue","detail"])
-     + rs.order_root_manual(["Billing", "Delivery"])
-     + rs.radius_root_manual({"Delivery": 100}, unit="degree")
-     + rs.order_layer1_manual("Delivery", ["Delay"])
-     + rs.radius_layer1_manual("Delivery", {"Delay": 2}, unit="radius")
-     + rs.order_layer2_manual(["Delivery","Delay"], ["Local","Overseas"])
-     + rs.radius_layer2_manual(["Delivery","Delay"], {"Local": 1.5}, unit="radius")
-     + rs.sunburst_color_manual(margin="none", path1="Billing", col1="navy", margin1="outer")
-     + rs.sunburst_fill_manual(path="Billing", fil="orange")
-     + rs.sunburst_text_manual(path="Billing", label="Bills", face="bold", size=4))
+p = (
+    rs.radar_sunburst(rs.radar_tickets, "reply", hierarchy=["category", "issue", "detail"])
+    + rs.order_root_manual(["Billing", "Delivery"])
+    + rs.radius_root_manual({"Delivery": 100}, unit="degree")
+    + rs.order_layer1_manual("Delivery", ["Delay"])
+    + rs.radius_layer1_manual("Delivery", {"Delay": 2}, unit="radius")
+    + rs.order_layer2_manual(["Delivery", "Delay"], ["Local", "Overseas"])
+    + rs.radius_layer2_manual(["Delivery", "Delay"], {"Local": 1.5}, unit="radius")
+    + rs.sunburst_color_manual(margin="none", path1="Billing", col1="navy", margin1="outer")
+    + rs.sunburst_fill_manual(path="Billing", fil="orange")
+    + rs.sunburst_text_manual(path="Billing", label="Bills", face="bold", size=4)
+)
 print(p.build().summary.nodes.head())
 ```
 

@@ -44,8 +44,12 @@ or its alias `radarsunburst_py`.
 import radarsunburst as rs
 
 p = rs.radar_sunburst(
-    rs.radar_tickets, ["reply", "solved"], hierarchy="category",
-    style="semicircle", orientation="inward", radar_limits=[0, 100],
+    rs.radar_tickets,
+    ["reply", "solved"],
+    hierarchy="category",
+    style="semicircle",
+    orientation="inward",
+    radar_limits=[0, 100],
 )
 p.save("tickets.png")
 ```
@@ -59,14 +63,22 @@ last expression in a notebook. Save as PDF or SVG by changing the extension.
 import radarsunburst as rs
 
 p = (
-    rs.ggplot(rs.radar_tickets, rs.aes(
-        hierarchy=["category", "issue", "detail"],
-        metrics=["reply", "solved"], sunburst_alpha="solved",
-    ))
-    + rs.geom_radsun(style="semicircle", orientation="inward", radar_limits=[0, 100],
-                     metric_labels=["Reply in 1 h", "Solved in 24 h"])
+    rs.ggplot(
+        rs.radar_tickets,
+        rs.aes(
+            hierarchy=["category", "issue", "detail"],
+            metrics=["reply", "solved"],
+            sunburst_alpha="solved",
+        ),
+    )
+    + rs.geom_radsun(
+        style="semicircle",
+        orientation="inward",
+        radar_limits=[0, 100],
+        metric_labels=["Reply in 1 h", "Solved in 24 h"],
+    )
     + rs.order_root_manual(["Delivery", "Account", "Other", "Returns", "Billing"])
-    + rs.sunburst_alpha_gradient(low=.1, high=1, name="Solved in 24 h (%)")
+    + rs.sunburst_alpha_gradient(low=0.1, high=1, name="Solved in 24 h (%)")
     + rs.theme_radsun_standard()
     + rs.labs(title="Which support queues fall behind?", fill="Issue")
 )
@@ -87,10 +99,10 @@ the legend to hide or restore it. The sector swatches are reading keys.
 
 ## Use petals and bars with the same ticket data
 
-The petals show the percentage of each category answered within an hour.
-The bars show the percentage solved within a day for each terminal path.
-Here, bars start at the edge of their own branch. Set `align_zero=True`
-to line them up at the outermost ring.
+Each petal grows from the exposed arc of a sector. Its length shows the
+percentage of tickets on that path answered within an hour. The bars grow
+from a small circle inside the sunburst and show the percentage solved
+within a day for each category. Both scales run from 0 to 100%.
 
 ```python
 import radarsunburst as rs
@@ -98,21 +110,21 @@ import radarsunburst as rs
 p = (
     rs.ggplot(rs.radar_tickets, rs.aes(hierarchy=["category", "issue", "detail"]))
     + rs.geom_radsun(stat="NA", inner_radius=1.6)
-    + rs.geom_flower(rs.aes(value="reply"), ylim=[0, 100])
-    + rs.flower_manual(path="Delivery", bend=0.7, curvature=0.9)
-    + rs.geom_polarbar(rs.aes(value="solved"), ylim=[0, 100], align_zero=False)
+    + rs.geom_flower(rs.aes(value="reply"), ylim=[0, 100], height=1.3)
+    + rs.flower_manual(path=["Delivery", "Delay", "Local"], bend=0.7, curvature=0.9)
+    + rs.geom_polarbar(rs.aes(value="solved"), base_radius=0.45, ylim=[0, 100])
 )
 p.save("ticket-rates.png")
 print(rs.radsun_extract(p, "overlays")[["geom", "path", "value", "baseline"]])
 ```
 
-Use `geom_polarstackbar` for contributions by subgroup,
-`geom_polarlollipop` for individual summary points and `geom_polarboxplot`
-for distributions. Each can draw into the centre, out from it, or beyond
-the last occupied ring. The [API guide](docs/API.md#petals-and-polar-layers)
-covers the mappings, statistics and path controls.
+For bars starting at the centre, use `base_radius=0`. Omit the radius
+for outer bars. Stacks start on an inner circle, lollipops on the outside.
+Boxplots can use the inner circle or the outside. The
+[API guide](docs/API.md#petals-and-polar-layers) covers the allowed
+positions, mappings, statistics and path controls.
 Run `python examples/polar.py output` in an installed checkout to save all
-five examples as PNGs. Add `--html` for interactive copies.
+eight examples as PNGs. Add `--html` for interactive copies.
 
 ## Enrichment example
 

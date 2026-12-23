@@ -117,24 +117,43 @@ def test_independent_positions_and_local_mapping(rows):
     p = (
         rs.ggplot(rows, rs.aes(hierarchy="root", polar_value="v"))
         + rs.geom_radsun(stat="NA", inner_radius=2)
-        + rs.geom_polarbar(inner_in=True, inner_out=True, outer_out=False, ymax=10)
+        + rs.geom_polarbar(inner_out=True, ymax=10)
+        + rs.geom_polarbar(base_radius=0.5, ymax=10)
         + rs.geom_polarlollipop(rs.aes(value=lambda d: d.v * 2), stat="p50")
     )
     marks = overlays(p)
     assert len(marks) == 9
-    a = marks[marks.path.map(lambda path: path == ("A",))].set_index("position")
-    assert a.loc["inner_in", "r1"] == pytest.approx(2 - 2 * 0.64)
-    assert a.loc["inner_out", "r1"] == pytest.approx(2 * 0.64)
-    assert a.loc["outer_out", "value"] == pytest.approx(14)
-    assert a.loc["outer_out", "geom"] == "polarlollipop"
+    a = marks[marks.path.map(lambda path: path == ("A",))].set_index("layer")
+    assert list(a.position) == ["inner_out", "inner_out", "outer_out"]
+    np.testing.assert_allclose(a.origin.iloc[:2], [0, 0.5])
+    np.testing.assert_allclose(a.r1.iloc[:2], [2 * 0.64, 0.5 + 1.5 * 0.64])
+    assert a.loc[3, "value"] == pytest.approx(14)
+    assert a.loc[3, "geom"] == "polarlollipop"
+
+
+@pytest.mark.parametrize("geom", [rs.geom_polarbar, rs.geom_polarboxplot])
+def test_inner_and_outer_together_and_defaults(rows, geom):
+    p = chart(rows)
+    metric = rs.aes(value="v")
+    outer = overlays(p + geom(metric))
+    assert set(outer.position) == {"outer_out"}
+    np.testing.assert_allclose(outer.origin, 3)
+    np.testing.assert_allclose(outer.height, 0.55)
+    inner = overlays(p + geom(metric, inner_out=True))
+    assert set(inner.position) == {"inner_out"}
+    np.testing.assert_allclose(inner.origin, 0 if geom == rs.geom_polarbar else 0.375)
+    np.testing.assert_allclose(inner.height + inner.origin, 1.5)
+    both = overlays(p + geom(metric, base_radius=0.2, outer_out=True))
+    assert both.position.value_counts().to_dict() == {"inner_out": 3, "outer_out": 6}
+    np.testing.assert_allclose(both.origin, [0.2] * 3 + [3] * 6)
 
 
 def test_flower_path_controls_and_overlap(rows):
     p = chart(rows) + rs.geom_flower(
-        rs.aes(value="v"), levels=[1, 2], height=3, ymax=10, stat="max"
+        rs.aes(value="v"), levels=[1, 2], height=3, ymax=10, stat="max", allow_overlap=True
     )
     assert len(overlays(p)) == 6
-    assert overlays(p).r1.max() <= 1.5
+    assert overlays(p).r1.max() == pytest.approx(2.4 + 3 * 0.9)
     q = p + rs.flower_manual(
         path1="A",
         show1=False,
@@ -163,10 +182,6 @@ def test_flower_path_controls_and_overlap(rows):
     )
     assert np.linalg.norm(shape["xy"] - [local.x, local.y], axis=1).min() < 1e-10
     assert len(overlays(p)) == 6
-    touching = chart(rows) + rs.geom_flower(
-        rs.aes(value="v"), height=3, ymax=10, stat="max", allow_overlap=True
-    )
-    assert overlays(touching).r1.max() == pytest.approx(3)
 
 
 def test_flower_algorithm_and_path_precedence(rows):
@@ -178,7 +193,7 @@ def test_flower_algorithm_and_path_precedence(rows):
 
     p = (
         rs.radar_sunburst(rows, "v", hierarchy=["root", "child"], stat=None)
-        + rs.geom_flower(levels="all")
+        + rs.geom_flower(allow_overlap=True)
         + rs.algorithm_flower_manual(last)
         + rs.flower_shape_manual(curvature=0.4, path1="A", stat1="first")
         + rs.flower_fill_manual(path="B", fil="red")
@@ -194,7 +209,7 @@ def test_flower_algorithm_and_path_precedence(rows):
 def test_flower_manual_root_scores_and_selective_display(rows):
     p = (
         chart(rows)
-        + rs.geom_flower(show=False)
+        + rs.geom_flower(show=False, allow_overlap=True)
         + rs.flower_manual(path1="A", show1=True, path2="C", show2=True)
         + rs.scale_flower_manual({"C": 11, "B": 4, "A": 9})
     )
@@ -205,13 +220,13 @@ def test_flower_manual_root_scores_and_selective_display(rows):
 
 
 @pytest.mark.parametrize("align", [False, True])
-def test_signed_outer_bars_with_different_heights(rows, align):
+def test_signed_outer_boxes_with_different_heights(rows, align):
     p = (
         chart(rows)
-        + rs.geom_polarbar(
+        + rs.geom_polarboxplot(
             rs.aes(value=lambda d: d.v - 5), ylim=(-5, 5), height=1, align_zero=align
         )
-        + rs.polarbar_manual(path="A", height=0.4)
+        + rs.polarboxplot_manual(path="A", height=0.4)
     )
     marks = overlays(p)
     if align:
@@ -219,15 +234,77 @@ def test_signed_outer_bars_with_different_heights(rows, align):
     else:
         local = marks.loc[marks.path.map(lambda path: path == ("A",))].iloc[0]
         assert local.baseline == pytest.approx(2.2)
-    np.testing.assert_allclose(marks.r1, marks.baseline + marks.height * marks.value / 10)
+    np.testing.assert_allclose(marks.r1, marks.baseline + marks.height * marks.upper / 10)
 
 
-@pytest.mark.parametrize("overlap,expected", [(True, [2, 2, 2]), (False, [3, 2.4, 3])])
-def test_rim_petals_clear_descendants(rows, overlap, expected):
-    p = chart(rows) + rs.geom_flower(origin="rim", allow_overlap=overlap)
-    marks = overlays(p).sort_values("path")
-    np.testing.assert_allclose(marks.baseline, expected)
-    np.testing.assert_allclose(marks.value, [5, 3, 2])
+def test_petals_use_exposed_arcs_and_matching_rows(rows):
+    p = chart(rows, style="fan", fandegree=210, rotation=-20)
+    b = (p + rs.geom_flower()).build()
+    marks = overlays(b).sort_values("path")
+    assert set(marks.position) == {"rim"}
+    assert marks.path.tolist() == [
+        ("A",),
+        ("A", "u"),
+        ("A", "u", "p"),
+        ("A", "u", "q"),
+        ("B", "u"),
+        ("C", "v", "t"),
+    ]
+    np.testing.assert_allclose(marks.origin, [2, 2.4, 3, 3, 2.4, 3])
+    np.testing.assert_allclose(marks.value, [1, 1, 2, 1, 3, 2])
+    np.testing.assert_allclose(marks.r0, marks.origin)
+    np.testing.assert_allclose(marks.height, 0.9)
+    nodes = {node.path: node for node in b.summary.nodes.itertuples()}
+    for rec in marks.itertuples():
+        node = nodes[rec.path]
+        assert rec.start == pytest.approx(node.start)
+        assert rec.end - rec.start == pytest.approx((node.end - node.start) * rec.n / node.count)
+
+    exposed = overlays(p + rs.geom_flower(rs.aes(value="v"), levels=1))
+    assert exposed.path.tolist() == [("A",)]
+    assert exposed.value.iloc[0] == 10
+    full = overlays(p + rs.geom_flower(levels=1, allow_overlap=True)).sort_values("path")
+    np.testing.assert_allclose(full.value, [5, 3, 2])
+    np.testing.assert_allclose(full.r0, 2)
+    np.testing.assert_allclose(full.end, [nodes[path].end for path in full.path])
+
+
+@pytest.mark.parametrize(
+    "bend,curvature,tip,width", [(0, 1, 0, 1), (0.55, 0.65, 0.5, 1), (1, 0.5, 1, 0.6)]
+)
+def test_petal_base_follows_sector_arc(rows, bend, curvature, tip, width):
+    p = chart(rows, rotation=43) + rs.geom_flower(
+        levels=1, allow_overlap=True, bend=bend, curvature=curvature, tip=tip, width=width
+    )
+    b = p.build()
+    rec = overlays(b).iloc[0]
+    shape = next(m for m in b.primitives if m["role"] == "flower" and m["id"] == rec.id)
+    points = shape["xy"]
+    radius = np.linalg.norm(points, axis=1)
+    angles = np.unwrap(np.arctan2(points[:, 0], points[:, 1]))
+    angles += rec.start - angles[0]
+    span = rec.end - rec.start
+    node = b.summary.nodes[b.summary.nodes.id == rec.id].iloc[0]
+    assert span == pytest.approx((node.end - node.start) * width)
+    np.testing.assert_allclose(points[0], points[-1], atol=1e-14)
+    np.testing.assert_allclose(points[64], [rec.x, rec.y])
+    assert radius[64] == pytest.approx(rec.r1)
+    assert np.all(np.diff(radius[:65]) > 0) and np.all(np.diff(radius[64:129]) < 0)
+    np.testing.assert_allclose(radius[128:], rec.r0)
+    np.testing.assert_allclose(
+        angles[128:], np.linspace(rec.end, rec.start, max(24, int(np.ceil(span * 60)))), atol=1e-14
+    )
+    # Evaluate the cubic at t=1/4 on the left side, t=1/2 on the right.
+    assert angles[16] == pytest.approx(rec.start + span * tip * (0.25 - 0.09375 * curvature))
+    assert radius[96] == pytest.approx(rec.r0 + (rec.r1 - rec.r0) * (0.25 + 0.5 * bend))
+
+
+def test_petals_use_signed_values_from_the_lower_limit(rows):
+    marks = overlays(
+        chart(rows) + rs.geom_flower(rs.aes(value=lambda d: d.v - 5), ylim=(-5, 5), height=1)
+    )
+    np.testing.assert_allclose(marks.r0, marks.origin)
+    np.testing.assert_allclose(marks.r1, marks.origin + (marks.value + 5) / 10)
 
 
 def test_stacked_values_and_counts(rows):
@@ -235,45 +312,52 @@ def test_stacked_values_and_counts(rows):
     p = base + rs.geom_polarstackbar(
         rs.aes(stack="key", value="v"),
         stack_fills={"x": "pink", "y": "teal"},
+        base_radius=0.4,
         height=1,
-        ylim=[0, 20],
+        ylim=[0, 40],
     )
     marks = overlays(p)
-    both = marks[marks.path.map(lambda path: path == ("B", "u"))].sort_values("r0")
+    assert set(marks.position) == {"inner_out"}
+    np.testing.assert_allclose(marks.origin, 0.4)
+    both = marks[marks.path.map(lambda path: path == ("B",))].sort_values("r0")
     assert dict(zip(both["stack"], both.value)) == {"y": 3, "x": 15}
     assert both.r0.iloc[1] == pytest.approx(both.r1.iloc[0])
-    assert both.r1.iloc[1] == pytest.approx(3.9)
+    assert both.r1.iloc[1] == pytest.approx(0.85)
     counts = overlays(base + rs.geom_polarstackbar(rs.aes(polar_stack="key")))
     assert counts.value.sum() == len(rows)
+    np.testing.assert_allclose(counts.origin, 0.375)
+    assert counts.r1.max() == pytest.approx(1.5)
 
 
-def test_diverging_stacks_use_both_cumulative_extremes():
-    d = pd.DataFrame({"g": list("AAABC"), "part": list("xyzxz"), "v": [-2, -3, 6, 0, 9]})
-    p = rs.radar_sunburst(d, "v", hierarchy="g", stat="NA", inner_radius=1)
-    mapping = rs.aes(stack="part")
-    marks = overlays(p + rs.geom_polarstackbar(mapping, height=1.4))
-    np.testing.assert_allclose(marks.ymin, -5)
-    np.testing.assert_allclose(marks.ymax, 9)
-    np.testing.assert_allclose(marks.baseline, 2.05)
-    assert marks.r1.min() == pytest.approx(1.55)
-    assert marks.r1.max() == pytest.approx(2.95)
-    with pytest.raises(ValueError):
-        (p + rs.geom_polarstackbar(mapping, ylim=[-4, 9])).build()
+@pytest.mark.parametrize("geom", [rs.geom_polarbar, rs.geom_polarlollipop, rs.geom_polarstackbar])
+def test_bars_and_stems_must_grow_outward(rows, geom):
+    extra = {"stack": "key"} if geom == rs.geom_polarstackbar else {}
+    mapping = rs.aes(value="v", **extra)
+    p = chart(rows)
+    with pytest.raises(ValueError, match="nonnegative"):
+        (p + geom(rs.aes(value=lambda d: -d.v, **extra))).build()
+    with pytest.raises(ValueError, match="nonnegative"):
+        (p + geom(mapping, ymin=-1)).build()
+    if extra:
+        with pytest.raises(ValueError, match="zero"):
+            (p + geom(mapping, ymin=1)).build()
+    else:
+        marks = overlays(p + geom(mapping, ylim=[1, 10]))
+        np.testing.assert_allclose(marks.baseline, marks.origin)
+        assert (marks.r1 >= marks.r0).all()
 
 
 def test_boxplot_uses_raw_samples_and_whiskers(rows):
     d = rows.copy()
     d["v"] = [1, 2, 3, 4, 99, 2, 2, 2, 3, 3]
-    p = chart(d) + rs.geom_polarboxplot(rs.aes(value="v"), inner_in=True, outer_out=False)
+    p = chart(d) + rs.geom_polarboxplot(rs.aes(value="v"), base_radius=0.6)
     marks = overlays(p).sort_values("path")
     columns = ["whisker_min", "lower", "middle", "upper", "whisker_max"]
     np.testing.assert_allclose(
         marks[columns].to_numpy(dtype=float), [[1, 2, 3, 4, 4], [2] * 5, [3] * 5]
     )
     assert marks.ymax.max() == 99
-    hidden = chart(d) + rs.geom_polarboxplot(
-        rs.aes(value="v"), inner_in=True, outer_out=False, outliers=False
-    )
+    hidden = chart(d) + rs.geom_polarboxplot(rs.aes(value="v"), inner_out=True, outliers=False)
     assert overlays(hidden).ymax.max() == 4
     local = p + rs.polarboxplot_manual(path="A", outliers=False)
     assert overlays(local).ymax.max() == 4
@@ -380,6 +464,57 @@ def test_lollipop_stem_and_marker_alpha(rows):
 def test_invalid_overlays(rows, rule):
     with pytest.raises((ValueError, TypeError)):
         (chart(rows) + rule()).build()
+
+
+@pytest.mark.parametrize(
+    "kind, options",
+    [
+        ("flower", {"origin": "center"}),
+        ("flower", {"base_radius": 0.1}),
+        ("polarbar", {"inner_in": False}),
+        ("polarbar", {"inner_out": False, "outer_out": False}),
+        ("polarbar", {"base_radius": 0.3, "inner_out": False}),
+        ("polarbar", {"base_radius": -0.1}),
+        ("polarboxplot", {"base_radius": 0}),
+        ("polarboxplot", {"inner_in": True}),
+        ("polarboxplot", {"inner_out": False, "outer_out": False}),
+        ("polarboxplot", {"base_radius": 0.1, "inner_out": False}),
+        ("polarstackbar", {"base_radius": 0}),
+        ("polarstackbar", {"inner_out": True}),
+        ("polarstackbar", {"outer_out": True}),
+        ("polarstackbar", {"inner_in": False}),
+        ("polarstackbar", {"align_zero": True}),
+        ("polarlollipop", {"inner_out": True}),
+        ("polarlollipop", {"outer_out": False}),
+        ("polarlollipop", {"inner_in": True}),
+        ("polarlollipop", {"base_radius": 0.5}),
+    ],
+)
+def test_unsupported_placements_are_rejected(kind, options):
+    with pytest.raises((TypeError, ValueError)):
+        getattr(rs, f"geom_{kind}")(**options)
+    with pytest.raises(ValueError):
+        getattr(rs, f"{kind}_manual")(path="A", **options)
+
+
+@pytest.mark.parametrize("manual", [rs.polarbar_manual, rs.polarlollipop_manual])
+def test_manual_value_cannot_reverse_direction(manual):
+    with pytest.raises(ValueError, match="nonnegative"):
+        manual(path="A", value=-0.1)
+
+
+@pytest.mark.parametrize("kind", ["polarbar", "polarstackbar", "polarboxplot"])
+def test_inner_marks_must_fit(rows, kind):
+    mapping = rs.aes(value="v", stack="key") if kind == "polarstackbar" else rs.aes(value="v")
+    geom = getattr(rs, f"geom_{kind}")
+    manual = getattr(rs, f"{kind}_manual")
+    p = chart(rows)
+    with pytest.raises(ValueError, match="base_radius"):
+        (p + geom(mapping, base_radius=1.5, show=False)).build()
+    with pytest.raises(ValueError, match="height"):
+        (p + geom(mapping, base_radius=0.75) + manual(path="A", height=0.8)).build()
+    full = overlays(p + geom(mapping, base_radius=1.1, height=0.4))
+    np.testing.assert_allclose(full.height + full.origin, 1.5)
 
 
 def test_invalid_manual_rules(rows):
