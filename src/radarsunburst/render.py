@@ -182,7 +182,9 @@ def draw(b, ax, figsize, dpi):
             ax.plot(
                 *pts.T,
                 linestyle="none",
-                marker="o",
+                marker={"circle": "o", "diamond": "D", "square": "s", "triangle": "^"}[
+                    item.get("shape", "circle")
+                ],
                 markerfacecolor=rgba_with_opacity(item["marker"], item["alpha"]),
                 markeredgecolor=col,
                 markeredgewidth=width,

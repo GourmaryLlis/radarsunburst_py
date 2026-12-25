@@ -10,12 +10,9 @@ nonempty pandas DataFrame with unique, nonempty string column names.
 import radarsunburst as rs
 
 d = rs.radar_tickets
-p = rs.radar_sunburst(
-    d, ["reply", "solved"], hierarchy=["category", "issue"], radar_limits=[0, 100]
-)
-q = rs.ggplot(
-    d, rs.aes(metrics=["reply", "solved"], hierarchy=["category", "issue"])
-) + rs.geom_radsun(radar_limits=[0, 100])
+mapping = rs.aes(metrics=["reply", "solved"], hierarchy=["category", "issue"])
+p = rs.ggplot(d, mapping) + rs.geom_radsun(ylim=[0, 100])
+q = rs.ggplot(d) + rs.geom_radsun(mapping, ylim=[0, 100])
 assert p.build().summary.radar.equals(q.build().summary.radar)
 ```
 
@@ -64,7 +61,9 @@ raises an error with the root and metric. A callable must return one finite numb
 
 ```python
 d = rs.radar_tickets
-p = rs.radar_sunburst(d, "reply", hierarchy=["category", "issue"], stat="NA")
+p = rs.ggplot(d, rs.aes(metrics="reply", hierarchy=["category", "issue"])) + rs.geom_radsun(
+    stat="NA"
+)
 custom = p + rs.algorithm_radar_manual(lambda x, root, metric, data: x.max())
 fixed = p + rs.scale_radar_manual(
     {"Delivery": 70, "Account": 80, "Billing": 90, "Other": 85, "Returns": 92}
@@ -109,58 +108,87 @@ Callbacks receive a NumPy vector. The optional named parameters `root`,
 
 ## Petals and polar layers
 
-Add these layers after `geom_radsun()` or `radar_sunburst()`. They share the
-chart's DataFrame and hierarchy. A local `aes(value=..., stack=...)` selects
-columns or DataFrame callbacks. Use `polar_value` and `polar_stack` to share
-mappings across layers. Local mappings take precedence.
+Add any of these layers after `geom_radsun()` or `radar_sunburst()`.
+[The CSV example](../examples/visits.py) reads [visits.csv](../examples/visits.csv).
+Run these snippets from the checkout root. Rows are simulated individual
+visits. The empty station cells in South and Hill end the path at the root.
 
 ```python
 import pandas as pd
 import radarsunburst as rs
 
-d = pd.DataFrame(
-    {
-        "team": ["A"] * 5 + ["B"] * 5 + ["C"] * 5,
-        "queue": ["chat", "phone", "chat", "phone", "chat"] * 3,
-        "minutes": [2, 4, 6, 8, 24, 3, 5, 6, 7, 9, 1, 3, 4, 5, 7],
-    }
-)
-base = rs.ggplot(d, rs.aes(hierarchy="team", polar_value="minutes")) + rs.geom_radsun(
-    stat="NA", inner_radius=1.4
-)
-petals = (
-    base
-    + rs.geom_flower(stat="p75", ymax=10)
-    + rs.flower_manual(path1="A", bend1=0.7, tip1=0.4, path2="C", fill2="teal")
-)
-bars = base + rs.geom_polarbar(base_radius=0, stat="median")
-ring_bars = base + rs.geom_polarbar(base_radius=0.35)
-outer_bars = base + rs.geom_polarbar()
+d = pd.read_csv("examples/visits.csv")
+mapping = rs.aes(hierarchy=["region", "station"], metrics="score")
+plot = rs.ggplot(d, mapping)
+radar = plot + rs.geom_radsun(inner_radius=2, ylim=(0, 100))
+base = plot + rs.geom_radsun(stat="NA", inner_radius=2)
+score = rs.aes(value="score")
+petals = base + rs.geom_flower(score, levels="all", allow_overlap=False)
+bars = base + rs.geom_polarbar(score, base_radius=0)
+ring_bars = base + rs.geom_polarbar(score, base_radius=0.35)
+outer_bars = base + rs.geom_polarbar(score, base_radius=-1.2)
 stacks = base + rs.geom_polarstackbar(
-    rs.aes(stack="queue"), base_radius=0.4, stack_fills={"chat": "teal", "phone": "orange"}
+    rs.aes(stack="shift"), base_radius=0.4, stack_fills={"Early": "teal", "Late": "orange"}
 )
-points = base + rs.geom_polarlollipop(size=3, ymax=12)
-inner_boxes = base + rs.geom_polarboxplot(base_radius=0.4)
-boxes = base + rs.geom_polarboxplot(coef=1.5, outliers=True, height=1.4, width=0.5)
+inner_boxes = base + rs.geom_polarboxplot(score, base_radius=0.4)
+boxes = base + rs.geom_polarboxplot(score, base_radius=-1, height=1.4, width=0.5)
 print(rs.radsun_extract(boxes, "overlays")[["path", "lower", "middle", "upper"]])
 ```
 
-| Layer | What each mark measures |
-| --- | --- |
-| `geom_flower` | One outward petal per exposed sector arc at the selected levels. The default statistic is the mean. |
-| `geom_polarbar` | One annular bar per path. The default statistic is the mean. |
-| `geom_polarstackbar` | One segment per observed `stack` group within each root. Values are summed by default. |
-| `geom_polarlollipop` | A stem and dot at a path's statistic, by default its mean. |
-| `geom_polarboxplot` | Sample quartiles, median and whiskers. Whiskers end at the most extreme observations within `coef` times the interquartile range of the box. |
+For lollipops, keep all visits in the sunburst and summarise only early
+visits in the stems. A second CSV with matching paths can replace `early`.
 
-If `value` is omitted, the first metric supplies the measurements. Without
-a metric or value mapping, petals, bars, stacks and lollipops count rows.
-Stacks require `stack`. Map `stack_fills` by group name to set segment colours.
-Boxplots need numeric observations and accept `coef=1.5` and `outliers=True`.
-Setting `outliers=False` also omits those points when computing automatic limits.
-The other four layers accept the radar statistics listed above or a callable
-taking the group's values. Optional named parameters `path`, `root`, `metric`
-and `data` provide context.
+```python
+early = d.loc[d["shift"] == "Early"]
+points = base + rs.geom_polarlollipop(
+    rs.aes(length="score", size="score", point_fill="score"),
+    df=early,
+    stat="mean",
+    style_stat={"size": lambda values: len(values) ** 0.5, "point_fill": "max"},
+    base_radius=-1.2,
+    align_zero=False,
+    shape={"North/N1": "diamond"},
+    ylim=(0, 100),
+)
+print(rs.radsun_extract(points, "overlays")[["path", "n", "value", "size", "point_fill"]])
+```
+
+### Data selection and summaries
+
+- Each layer reads the chart's rows by default. Local mappings override
+  shared `polar_value` or `polar_stack`. A column name selects values.
+  A callable receives the layer's DataFrame and returns one value per row.
+- `df` supplies an independent DataFrame. It uses its own mappings, with
+  no inherited measurements. Supply chart hierarchy columns from the
+  root outwards or specify their local names with
+  `aes(hierarchy=["area", "site"], value="reading")`. The match uses the
+  full path. Row order and repetition affect statistics but never change
+  the base angles. Paths missing from the layer are omitted. Unknown
+  paths, skipped levels and missing roots raise errors. Inner marks and
+  overlapping petals accept parent paths. Outer marks and exposed petals
+  require a terminal arc in the original chart.
+- Petals, bars and lollipops reduce the mapped `value` (`length` for lollipops) by
+  path, using the mean by default. On chart rows, the first metric is the
+  fallback. With no measurement they count rows. One observation gives
+  its own value under the mean. Use `stat="identity"` to require exactly
+  one row per path, or supply another radar statistic or callable. Optional
+  arguments `path`, `root`, `metric` and `data` provide context to a callback.
+- Long stacks count rows by root and `stack` when no value is mapped.
+  `aes(stack="shift", value="score")` takes the mean per root and shift.
+  Use `stat="sum"` for segment totals. Wide stacks use
+  `aes(metrics=["early", "late"])` with one numeric column per segment.
+  `stat="identity"` requires one row per root and segment. A
+  `stack_fills` dictionary sets colours by segment name.
+- Raw boxes use `stat="boxplot"` and the observations in each path. The
+  box spans the first and third quartiles. The median is a line inside it.
+  Whiskers end at the most extreme observations within `coef=1.5` IQR
+  of the box. A single observation collapses all five positions to that
+  value. `outliers=False` hides outliers and omits them from automatic
+  limits. For precomputed boxes use `stat="identity"` and
+  `aes(ymin="lo", lower="q1", middle="median", upper="q3", ymax="hi")`.
+  These five columns must be ordered within each row, with one row per
+  path. The outer two are whiskers. Scale bounds are specified outside
+  `aes`. Precomputed summaries contain no individual outliers.
 
 Each layer has its own `ylim` or `ymin` and `ymax`. Automatic limits cover the
 data and zero, without padding. When every value is zero the range is `[0, 1]`.
@@ -183,6 +211,7 @@ If some records continue into child sectors, the petal uses the free part of
 the parent arc. A fully covered parent has no exposed arc. To draw a petal
 over its children, select its level and set `allow_overlap=True`. The base
 then spans the whole parent arc and its value includes all descendant rows.
+The overlap switch applies to the whole layer and cannot be set by path.
 
 `height=0.9` sets the available radial length in plot units. `width=1`
 uses the full available arc. Reduce the width to add space between petals.
@@ -208,12 +237,11 @@ smaller circle where its scale begins and must be less than `inner_radius`.
 Only plain bars may start at zero. Inner `height` defaults to the available
 space, `inner_radius - base_radius`, and cannot exceed it.
 
-Bars and boxes accept `inner_out` and `outer_out`. Setting `base_radius`
-or `inner_out=True` selects the inner position. With no explicit radius,
-`inner_out=True` starts bars at zero and boxes at 25% of `inner_radius`.
-Add `outer_out=True` to draw both positions together. Use `show=False` to
-hide a layer. Stacks and lollipops have a single position and reject the
-two switches. Inward drawing is unsupported.
+`base_radius=-1` starts outer marks at the rim. A lower value creates a
+gap of `abs(base_radius) - 1` plot units, so `-1.25` lifts the marks by 0.25.
+The interval strictly between -1 and 0 is invalid. Add two layers to
+show two positions. The development switches `inner_out` and `outer_out`
+have been removed.
 
 Outer marks group rows by their complete terminal path. By default
 `align_zero=True` puts all outer groups on a common scale beyond the
@@ -221,11 +249,41 @@ deepest occupied ring. Set `align_zero=False` to attach each group to
 its own branch. When rows end at a parent with children, they use the
 free angular interval before the first child. Each row contributes to one
 outer group. Stacks have no outer position and reject `align_zero`.
-Outer `height` defaults to 0.55.
+Outer `height` defaults to 0.55. `zero_align` is an alias for `align_zero`.
+The zero line is on by default for outer layers with `align_zero=True` or
+`base_radius < -1`. Otherwise it is off by default. Set `zero_line=True` or
+`False` explicitly. A scale excluding zero never shows a zero line. Aligned
+groups share one arc. Unaligned groups use their full terminal arcs.
+Defaults are `zero_color="#B3B3B3"`, `zero_linewidth=0.4`,
+`zero_linetype="dashed"` and `zero_alpha=1`.
 The default `width` is 0.8. Lollipop and outlier dots accept `size` in mm
 with a default of 1.6.
 
 ### Customise and inspect marks
+
+Every applicable visual attribute below accepts a scalar, a positional
+list or a dictionary keyed by full path, e.g. `fill={"North/N1": "navy"}`.
+Use a tuple key if a label itself contains a slash. A list follows the
+displayed path order after filtering by depth and matching data, before
+hiding marks with `show`. Stack styles apply once per root. For example,
+the six regions in the CSV accept `width=[0.6, 0.8, 0.6, 1, 0.7, 0.9]`
+on an inner bar. Petals, bars and stems also accept `value` in these forms.
+
+Map attributes to columns in the layer's `aes` for repeated observations.
+Numeric styles use the mean, text and Boolean styles use the first mode.
+Select other reducers by attribute in `style_stat`, e.g.
+`style_stat={"size": "max", "alpha": "median"}`. Colour columns can hold
+valid colour names, hex codes or numeric values. Numeric summaries use an
+RGB gradient from `#D8EAF3` to `#17476B`. Constant values use its midpoint.
+Lists and dictionary entries override mapped results. A manual path rule
+overrides both. The layer-wide placement, zero line and overlap settings
+do not accept per-path styles.
+
+Lollipop stems use `color`, `linewidth`, `linetype` and `alpha`. Dots use
+`size`, `shape` (circle, square, diamond or triangle), `point_fill`,
+`point_color` (outline), `point_stroke` (outline width) and `point_alpha`.
+When omitted, the last four inherit `fill`, `color`, `linewidth` and
+`alpha`, respectively.
 
 Use `show`, `fill`, `color` (also `colour` or `col`), `linewidth`, `linetype`,
 `alpha`, `height` and `width` on a layer. For exceptions add `flower_manual`,

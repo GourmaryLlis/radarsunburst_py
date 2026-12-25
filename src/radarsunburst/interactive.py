@@ -123,6 +123,9 @@ def radar_sunburstly(p, width=None, height=None, *, text=None, **layout):
                     hoverinfo="text",
                     name="",
                     marker={
+                        "symbol": "triangle-up"
+                        if item.get("shape") == "triangle"
+                        else item.get("shape", "circle"),
                         "color": _rgba(item["marker"], item["alpha"]),
                         "size": item["size"] * 3.6 * scale,
                         "line": {"color": line["color"], "width": line["width"]},

@@ -117,7 +117,7 @@ def test_independent_positions_and_local_mapping(rows):
     p = (
         rs.ggplot(rows, rs.aes(hierarchy="root", polar_value="v"))
         + rs.geom_radsun(stat="NA", inner_radius=2)
-        + rs.geom_polarbar(inner_out=True, ymax=10)
+        + rs.geom_polarbar(base_radius=0, ymax=10)
         + rs.geom_polarbar(base_radius=0.5, ymax=10)
         + rs.geom_polarlollipop(rs.aes(value=lambda d: d.v * 2), stat="p50")
     )
@@ -139,11 +139,11 @@ def test_inner_and_outer_together_and_defaults(rows, geom):
     assert set(outer.position) == {"outer_out"}
     np.testing.assert_allclose(outer.origin, 3)
     np.testing.assert_allclose(outer.height, 0.55)
-    inner = overlays(p + geom(metric, inner_out=True))
+    inner = overlays(p + geom(metric, base_radius=0 if geom == rs.geom_polarbar else 0.375))
     assert set(inner.position) == {"inner_out"}
     np.testing.assert_allclose(inner.origin, 0 if geom == rs.geom_polarbar else 0.375)
     np.testing.assert_allclose(inner.height + inner.origin, 1.5)
-    both = overlays(p + geom(metric, base_radius=0.2, outer_out=True))
+    both = overlays(p + geom(metric, base_radius=0.2) + geom(metric, base_radius=-1))
     assert both.position.value_counts().to_dict() == {"inner_out": 3, "outer_out": 6}
     np.testing.assert_allclose(both.origin, [0.2] * 3 + [3] * 6)
 
@@ -311,6 +311,7 @@ def test_stacked_values_and_counts(rows):
     base = chart(rows)
     p = base + rs.geom_polarstackbar(
         rs.aes(stack="key", value="v"),
+        stat="sum",
         stack_fills={"x": "pink", "y": "teal"},
         base_radius=0.4,
         height=1,
@@ -325,6 +326,8 @@ def test_stacked_values_and_counts(rows):
     assert both.r1.iloc[1] == pytest.approx(0.85)
     counts = overlays(base + rs.geom_polarstackbar(rs.aes(polar_stack="key")))
     assert counts.value.sum() == len(rows)
+    assert not counts.zero_line.any()
+    np.testing.assert_allclose(counts.base_radius, 0.375)
     np.testing.assert_allclose(counts.origin, 0.375)
     assert counts.r1.max() == pytest.approx(1.5)
 
@@ -357,7 +360,7 @@ def test_boxplot_uses_raw_samples_and_whiskers(rows):
         marks[columns].to_numpy(dtype=float), [[1, 2, 3, 4, 4], [2] * 5, [3] * 5]
     )
     assert marks.ymax.max() == 99
-    hidden = chart(d) + rs.geom_polarboxplot(rs.aes(value="v"), inner_out=True, outliers=False)
+    hidden = chart(d) + rs.geom_polarboxplot(rs.aes(value="v"), base_radius=0.5, outliers=False)
     assert overlays(hidden).ymax.max() == 4
     local = p + rs.polarboxplot_manual(path="A", outliers=False)
     assert overlays(local).ymax.max() == 4
@@ -422,7 +425,7 @@ def test_polar_face_and_outline_alpha(rows, geom, options, face, edge):
         assert patch.get_edgecolor()[3] == pytest.approx(edge)
     finally:
         plt.close(fig)
-    mark = p.to_plotly().data[-1]
+    mark = next(trace for trace in reversed(p.to_plotly().data) if trace.fillcolor is not None)
     assert plotly_alpha(mark.fillcolor) == pytest.approx(face, rel=1e-5)
     assert plotly_alpha(mark.line.color) == pytest.approx(edge, rel=1e-5)
 
@@ -433,13 +436,17 @@ def test_lollipop_stem_and_marker_alpha(rows):
     )
     fig = p.draw()
     try:
-        stem, dot = fig.axes[0].lines[-2:]
+        lines = fig.axes[0].lines
+        idx = max(i for i, line in enumerate(lines) if line.get_marker() != "None")
+        stem, dot = lines[idx - 1], lines[idx]
         assert mc.to_rgba(stem.get_color(), stem.get_alpha())[3] == pytest.approx(32 / 255)
         assert mc.to_rgba(dot.get_markerfacecolor(), dot.get_alpha())[3] == pytest.approx(64 / 255)
         assert mc.to_rgba(dot.get_markeredgecolor(), dot.get_alpha())[3] == pytest.approx(32 / 255)
     finally:
         plt.close(fig)
-    stem, dot = p.to_plotly().data[-2:]
+    traces = p.to_plotly().data
+    idx = max(i for i, trace in enumerate(traces) if trace.mode == "markers")
+    stem, dot = traces[idx - 1], traces[idx]
     opacity = 1 if dot.marker.opacity is None else dot.marker.opacity
     assert plotly_alpha(stem.line.color) == pytest.approx(32 / 255, rel=1e-5)
     assert plotly_alpha(dot.marker.color) * opacity == pytest.approx(64 / 255, rel=1e-5)
@@ -527,3 +534,289 @@ def test_invalid_manual_rules(rows):
         rs.flower_manual(path="B", alpha=1.1)
     with pytest.raises(ValueError, match="duplicate"):
         rs.flower_manual(path="A", color="blue", col="red")
+
+
+@pytest.mark.parametrize(
+    "kind", ["flower", "polarbar", "polarstackbar", "polarboxplot", "polarlollipop"]
+)
+def test_layer_dataframe_matches_paths_and_keeps_angles(rows, kind):
+    other = rows.iloc[[5, 6, 2, 2, 2, 2]].rename(
+        columns={"root": "team", "child": "task", "leaf": "detail", "v": "spent"}
+    )
+    other["spent"] = [2, 10, 1, 5, 2, 4]
+    p = rs.ggplot(
+        rows, rs.aes(hierarchy=["root", "child", "leaf"], metrics="v", polar_value="v")
+    ) + rs.geom_radsun(inner_radius=2)
+    geom = getattr(rs, f"geom_{kind}")
+    extra = {"stack": "key"} if kind == "polarstackbar" else {}
+    p2 = p + geom(rs.aes(hierarchy=["team", "task", "detail"], value="spent", **extra), df=other)
+    orig = p.build().summary
+    marks = overlays(p2)
+    pd.testing.assert_frame_equal(p2.build().summary.nodes, orig.nodes)
+    pd.testing.assert_frame_equal(p2.build().summary.radar, orig.radar)
+    for mark in marks.itertuples():
+        node = orig.nodes[orig.nodes.id == mark.id].iloc[0]
+        assert mark.raw_start == pytest.approx(node.start)
+        assert mark.raw_end == pytest.approx(node.end)
+    if kind == "polarstackbar":
+        assert list(marks.value) == [3, 2, 10]
+    else:
+        assert list(marks.value) == [3, 6]
+        assert marks.n.tolist() == [4, 2]
+
+
+def test_dataframe_automatic_prefixes_and_no_inherited_metrics(rows):
+    p = rs.ggplot(
+        rows, rs.aes(hierarchy=["root", "child", "leaf"], metrics="v", polar_value="v")
+    ) + rs.geom_radsun(inner_radius=2)
+    df = rows.iloc[[8, 8, 1]][["root", "v"]]
+    inner = overlays(p + rs.geom_polarbar(df=df, base_radius=0))
+    assert list(inner.value) == [1, 2]
+    selected = overlays(p + rs.geom_flower(rs.aes(value="v"), df=df, allow_overlap=True))
+    assert selected.path.tolist() == [("A",), ("C",)]
+    assert selected.value.tolist() == [4, 1]
+    with pytest.raises(ValueError, match="terminal"):
+        (p + rs.geom_polarbar(df=df)).build()
+    with pytest.raises(ValueError, match="terminal"):
+        (p + rs.geom_flower(df=df)).build()
+    with pytest.raises(ValueError, match="needs aes"):
+        (p + rs.geom_polarboxplot(df=rows)).build()
+
+
+@pytest.mark.parametrize(
+    "columns,error",
+    [
+        ({"child": ["x"]}, "hierarchy"),
+        ({"root": ["A"], "leaf": ["p"]}, "hierarchy"),
+        ({"root": ["A"], "child": [None], "leaf": ["p"]}, "skips"),
+        ({"root": [None]}, "Missing"),
+        ({"root": ["C"], "child": ["u"]}, "Unknown"),
+        ({"root": ["C"]}, "terminal"),
+    ],
+)
+def test_bad_dataframe_paths(rows, columns, error):
+    with pytest.raises(ValueError, match=error):
+        (chart(rows) + rs.geom_polarbar(df=pd.DataFrame(columns))).build()
+
+
+@pytest.mark.parametrize("geom", [rs.geom_flower, rs.geom_polarbar, rs.geom_polarlollipop])
+def test_identity_and_manual_values(rows, geom):
+    p = chart(rows)
+    with pytest.raises(ValueError, match="identity"):
+        (p + geom(rs.aes(value="v"), stat="identity")).build()
+    df = rows.iloc[[2, 5]]
+    marks = overlays(p + geom(rs.aes(value="v"), df=df, stat="identity"))
+    assert marks.value.tolist() == [7, 3]
+    assert overlays(p + geom(df=df, value=9)).value.tolist() == [9, 9]
+    assert overlays(p + geom(df=df, value=[3, 7])).value.tolist() == [3, 7]
+    assert overlays(p + geom(rs.aes(value="v"), df=df, value={"B/u": 8})).value.tolist() == [7, 8]
+
+
+def test_wide_and_long_stacks(rows):
+    p = rs.ggplot(rows, rs.aes(metrics="v", hierarchy="root")) + rs.geom_radsun(inner_radius=2)
+    counts = overlays(p + rs.geom_polarstackbar(rs.aes(stack="key")))
+    assert counts.value.sum() == len(rows)
+    grouped = overlays(p + rs.geom_polarstackbar(rs.aes(value="v", stack="key")))
+    assert grouped.loc[(grouped.path == ("B",)) & (grouped["stack"] == "x"), "value"].item() == 7.5
+    df = pd.DataFrame({"root": ["B", "B", "C"], "q1": [1, 3, 7], "q2": [3, 7, 9]})
+    wide = rs.aes(metrics=["q1", "q2"])
+    stack = overlays(p + rs.geom_polarstackbar(wide, df=df, width=[0.6, 0.8]))
+    assert stack["stack"].tolist() == ["q1", "q2"] * 2
+    assert stack.value.tolist() == [2, 5, 7, 9]
+    assert stack["from"].tolist() == [0, 2, 0, 7]
+    assert stack["width"].tolist() == [0.6, 0.6, 0.8, 0.8]
+    with pytest.raises(ValueError, match="identity"):
+        (p + rs.geom_polarstackbar(wide, df=df, stat="identity")).build()
+    one = overlays(p + rs.geom_polarstackbar(wide, df=df.iloc[1:], stat="identity"))
+    assert one.value.tolist() == [3, 7, 7, 9]
+    with pytest.raises(ValueError, match="metrics"):
+        rs.geom_polarstackbar(rs.aes(metrics=["q1"], stack="key"))
+
+
+def test_precomputed_boxplots_require_five_ordered_numbers(rows):
+    df = rows.iloc[[2, 5]].copy()
+    fields = ["min", "q1", "q2", "q3", "max"]
+    df[fields] = [[-3, -1, 0, 1, 3], [0, 1, 2, 3, 4]]
+    five = rs.aes(ymin="min", lower="q1", middle="q2", upper="q3", ymax="max")
+    p = chart(rows)
+    computed = overlays(p + rs.geom_polarboxplot(five, df=df, stat="identity", ymin=-5, ymax=5))
+    assert list(computed.whisker_min) == [-3, 0]
+    assert list(computed.whisker_max) == [3, 4]
+    assert list(computed.value) == [0, 2]
+    assert list(computed.ymin) == [-5, -5]
+    assert computed.outliers.tolist() == [(), ()]
+    with pytest.raises(ValueError, match="identity"):
+        rs.geom_polarboxplot(five)
+    with pytest.raises(ValueError, match="identity"):
+        rs.geom_polarboxplot(rs.aes(value="v"), stat="identity")
+    with pytest.raises(ValueError, match="identity"):
+        (p + rs.geom_polarboxplot(five, df=pd.concat([df, df]), stat="identity")).build()
+    with pytest.raises(ValueError, match="lower"):
+        (p + rs.geom_polarboxplot(five, df=df.assign(q1=100), stat="identity")).build()
+
+
+@pytest.mark.parametrize(
+    "opts,count",
+    [
+        ({}, 1),
+        ({"align_zero": False}, 0),
+        ({"zero_align": True}, 1),
+        ({"align_zero": False, "base_radius": -1.25}, 5),
+        ({"align_zero": False, "zero_line": True}, 5),
+        ({"base_radius": -2, "zero_line": False}, 0),
+        ({"base_radius": 0.4}, 0),
+        ({"base_radius": 0.4, "zero_line": True}, 1),
+        ({"ymin": 1}, 0),
+    ],
+)
+def test_zero_line_defaults_and_arc_spans(rows, opts, count):
+    b = (
+        chart(rows, style="fan", fandegree=220) + rs.geom_polarbar(rs.aes(value="v"), **opts)
+    ).build()
+    zeros = [p for p in b.primitives if p["role"] == "zero_line"]
+    assert len(zeros) == count
+    if zeros:
+        roles = [p["role"] for p in b.primitives]
+        assert roles.index("zero_line") > max(
+            i for i, role in enumerate(roles) if role == "polarbar"
+        )
+    marks = overlays(b)
+    assert marks.zero_line.eq(bool(count)).all()
+    for i, line in enumerate(zeros):
+        assert (line["colour"], line["linewidth"], line["linetype"], line["alpha"]) == (
+            "#b3b3b3",
+            0.4,
+            "dashed",
+            1,
+        )
+        first, last = [(0, 0), (1, 1), (2, 3), (4, 4), (5, 5)][i]
+        np.testing.assert_allclose(np.linalg.norm(line["xy"], axis=1), marks.baseline.iloc[first])
+        arc = np.unwrap(np.arctan2(line["xy"][:, 0], line["xy"][:, 1]))
+        span = (
+            np.deg2rad(220)
+            if count == 1
+            else marks.raw_end.iloc[last] - marks.raw_start.iloc[first]
+        )
+        assert arc[-1] - arc[0] == pytest.approx(span)
+
+
+@pytest.mark.parametrize("geom", [rs.geom_polarbar, rs.geom_polarboxplot, rs.geom_polarlollipop])
+def test_negative_radius_lifts_from_local_ends(rows, geom):
+    p = chart(rows) + geom(
+        rs.aes(value="v"),
+        base_radius=-1.3,
+        align_zero=False,
+        zero_color="navy",
+        zero_alpha=0.2,
+        zero_linetype="dotted",
+        zero_linewidth=0.8,
+    )
+    b = p.build()
+    m = overlays(b)
+    np.testing.assert_allclose(m.origin, [2.3, 2.7, 3.3, 3.3, 2.7, 3.3])
+    zero = next(v for v in b.primitives if v["role"] == "zero_line")
+    assert m.zero_linewidth.eq(0.8).all() and m.zero_color.eq("#000080").all()
+    assert (zero["colour"], zero["linewidth"], zero["linetype"], zero["alpha"]) == (
+        "#000080",
+        0.8,
+        "dotted",
+        0.2,
+    )
+    with pytest.raises(ValueError, match="between"):
+        geom(base_radius=-0.99)
+    with pytest.raises(TypeError, match="duplicate"):
+        geom(align_zero=True, zero_align=False)
+
+
+def test_lollipop_mapped_stats_ordered_and_keyed_styles_and_rendering(rows):
+    d = rows.copy()
+    d["shape"] = ["diamond"] * 5 + ["triangle"] * 3 + ["square"] * 2
+    d["stroke"] = ["red", "blue", "blue", "red", "red", "teal", "teal", "red", "grey", "grey"]
+    chart_map = rs.aes(hierarchy="root", metrics="v")
+    local = rs.aes(length="v", size="v", point_color="stroke", point_fill="v", shape="shape")
+    p = (
+        rs.ggplot(d, chart_map)
+        + rs.geom_radsun(stat="NA", legend="none")
+        + rs.geom_polarlollipop(
+            local,
+            stat="max",
+            style_stat={"size": "median"},
+            length={"C": 8},
+            shape={"B": "circle"},
+            point_stroke=[0.2, 0.5, 0.6],
+            point_alpha=[0.2, 0.3, 0.4],
+            linewidth=0.7,
+            color="green",
+            alpha=0.8,
+        )
+        + rs.polarlollipop_manual(path="C", size=5, length=4)
+    )
+    m = overlays(p)
+    assert list(m.value) == [10, 8, 4]
+    assert m["size"].tolist() == [7, 7, 5]
+    assert m["shape"].tolist() == ["diamond", "circle", "square"]
+    assert m.point_color.tolist() == ["#ff0000", "#008080", "#808080"]
+    assert m.point_fill.iloc[0] == "#17476b" and m.point_fill.iloc[2] == "#d8eaf3"
+    assert m.point_stroke.tolist() == [0.2, 0.5, 0.6]
+    fig = p.draw()
+    try:
+        lines = fig.axes[0].lines
+        idx = max(i for i, line in enumerate(lines) if line.get_marker() != "None")
+        stem, dot = lines[idx - 1], lines[idx]
+        assert dot.get_marker() == "s"
+        assert mc.to_rgba(dot.get_markerfacecolor())[3] == pytest.approx(0.4)
+        assert mc.to_rgba(stem.get_color())[3] == pytest.approx(0.8)
+    finally:
+        plt.close(fig)
+    markers = [trace.marker for trace in p.to_plotly().data if trace.mode == "markers"]
+    assert [marker.symbol for marker in markers] == ["diamond", "circle", "square"]
+    assert plotly_alpha(markers[-1].line.color) == pytest.approx(0.4)
+    assert markers[-1].line.width / markers[0].line.width == pytest.approx(3)
+
+
+def test_per_path_order_precedes_show_and_manual_overrides(rows):
+    p = chart(rows) + rs.order_root_manual("C")
+    df = rows.iloc[[5, 8, 1, 1]]
+    df = df.assign(active=[True, False, True, True], lift=[0.2, 0.5, 0.3, 0.5])
+    base = p + rs.geom_flower(
+        rs.aes(show="active", bend="lift"), df=df, value=[9, 8, 7], curvature={"A/u/p": 0.85}
+    )
+    m = overlays(base + rs.flower_manual(path=["B", "u"], bend=0.8))
+    assert m.path.tolist() == [("A", "u", "p"), ("B", "u")]
+    assert m.value.tolist() == [8, 7]
+    np.testing.assert_allclose(m.bend, [0.4, 0.8])
+    np.testing.assert_allclose(m.curvature, [0.85, 0.65])
+    forced = overlays(base + rs.flower_manual(show=True, value=12, bend=0.1))
+    np.testing.assert_allclose(forced.value, [12, 12, 12])
+    np.testing.assert_allclose(forced.bend, [0.1] * 3)
+    with pytest.raises(ValueError, match="allow_overlap"):
+        rs.flower_manual(path="A", allow_overlap=True)
+
+
+@pytest.mark.parametrize(
+    "make, reason",
+    [
+        (lambda: rs.geom_flower(df=[]), "df"),
+        (lambda: rs.geom_flower(df=pd.DataFrame()), "df"),
+        (lambda: rs.geom_flower(rs.aes(color="key")), "colour"),
+        (lambda: rs.geom_flower(style_stat={"size": "mean"}), "style_stat"),
+        (lambda: rs.geom_flower(rs.aes(tip="v")), "tip"),
+        (lambda: rs.geom_flower(bend=[0.1]), "items"),
+        (lambda: rs.geom_polarbar(alpha={"Z": 0.5}), "path"),
+        (lambda: rs.geom_polarbar(zero_alpha=2), "zero_alpha"),
+        (lambda: rs.geom_polarbar(zero_line="yes"), "zero_line"),
+        (
+            lambda: rs.geom_polarlollipop(rs.aes(size="v"), style_stat={"size": "identity"}),
+            "identity",
+        ),
+        (lambda: rs.geom_polarlollipop(rs.aes(size="v"), style_stat={"size": "wrong"}), "stat"),
+        (lambda: rs.geom_polarlollipop(shape="star"), "shape"),
+        (lambda: rs.geom_polarlollipop(length=-1), "nonnegative"),
+        (lambda: rs.geom_polarlollipop(point_stroke=-1), "point_stroke"),
+        (lambda: rs.geom_polarstackbar(rs.aes(metrics=["v"]), base_radius=-1), "base_radius"),
+        (lambda: rs.geom_polarboxplot(stat="mean"), "stat"),
+    ],
+)
+def test_polar_layer_errors(rows, make, reason):
+    with pytest.raises((ValueError, TypeError), match=reason):
+        (chart(rows) + make()).build()

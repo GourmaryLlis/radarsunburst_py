@@ -59,7 +59,7 @@ def bars_inner():
 def polarbar():
     return (
         tickets(inner_radius=1.25)
-        + rs.geom_polarbar(stat="n", height=1.1, align_zero=True)
+        + rs.geom_polarbar(stat="n", base_radius=-1, height=1.1, align_zero=True)
         + rs.labs(
             title="Ticket counts by final path",
             subtitle="Bars share a zero circle at the outermost ring.",
@@ -88,7 +88,13 @@ def polarlollipop():
     return (
         tickets(style="fan", fandegree=215, orientation="inward")
         + rs.geom_polarlollipop(
-            rs.aes(value="solved"), height=1.35, size=3.5, linewidth=0.58, ylim=[0, 100]
+            rs.aes(length="solved"),
+            base_radius=-1.15,
+            height=1.35,
+            size=3.5,
+            linewidth=0.58,
+            point_stroke=0.28,
+            ylim=[0, 100],
         )
         + rs.labs(
             title="Which issues are resolved within 24 hours?",
@@ -114,7 +120,8 @@ def _boxes(inner):
         + rs.sunburst_text_manual(path="Cell junctions", label="Cell\njunctions")
         + rs.geom_polarboxplot(
             rs.aes(value="logFC"),
-            **({"base_radius": 0.55} if inner else {"height": 2.2}),
+            base_radius=0.55 if inner else -1,
+            height=None if inner else 2.2,
             width=0.44,
             ylim=[-5, 5],
             linewidth=0.6,

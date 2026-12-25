@@ -43,14 +43,9 @@ or its alias `radarsunburst_py`.
 ```python
 import radarsunburst as rs
 
-p = rs.radar_sunburst(
-    rs.radar_tickets,
-    ["reply", "solved"],
-    hierarchy="category",
-    style="semicircle",
-    orientation="inward",
-    radar_limits=[0, 100],
-)
+p = rs.ggplot(
+    rs.radar_tickets, rs.aes(metrics=["reply", "solved"], hierarchy="category")
+) + rs.geom_radsun(style="semicircle", orientation="inward", ylim=[0, 100])
 p.save("tickets.png")
 ```
 
@@ -118,9 +113,17 @@ p.save("ticket-rates.png")
 print(rs.radsun_extract(p, "overlays")[["geom", "path", "value", "baseline"]])
 ```
 
-For bars starting at the centre, use `base_radius=0`. Omit the radius
-for outer bars. Stacks start on an inner circle, lollipops on the outside.
-Boxplots can use the inner circle or the outside. The
+Use `base_radius=0` for bars starting at the centre and a positive radius
+for an inner circle. Outer bars, lollipops and boxes default to
+`base_radius=-1`. Set `-1.2` to leave a gap of 0.2. Stacks require an
+inner circle. A dashed zero line appears by default for aligned or lifted
+outer marks. Set `zero_line=False` to hide it.
+
+All five layers accept `df=` for a separate table matched by path. Map
+style columns and choose each statistic independently, or supply values by
+list or full path. The [CSV example](examples/visits.py) reads
+[180 visits](examples/visits.csv) and draws a radar profile and all eight
+layouts. Run `python examples/visits.py output` to save nine PDFs. The
 [API guide](docs/API.md#petals-and-polar-layers) covers the allowed
 positions, mappings, statistics and path controls.
 Run `python examples/polar.py output` in an installed checkout to save all

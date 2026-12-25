@@ -1,80 +1,20 @@
-"""Summarise the chart's rows, then draw layers on the final hierarchy layout."""
+"""Draw polar layers on the final hierarchy layout in both renderers."""
 
 from __future__ import annotations
 
-from collections import defaultdict
-from inspect import signature
 from math import isclose
 from numbers import Integral
 
 import numpy as np
 import pandas as pd
 
-from .core import _identifiers, number, statistic, value_limits
+from .core import number, value_limits
+from .polar_data import layer_rows, measurements, path_rows, styles, summaries
 from .rules import palette
 from .scene import arc, xy
 
 
-def _index(data, hierarchy):
-    """Keep terminal and inclusive row lists separate for internal nodes."""
-    inside, ending = defaultdict(list), defaultdict(list)
-    columns = [_identifiers(data[name]) for name in hierarchy]
-    for i, labels in enumerate(zip(*columns)):
-        path = tuple(name for name in labels if name)
-        ending[path].append(i)
-        for level in range(1, len(path) + 1):
-            prefix = path[:level]
-            inside[prefix].append(i)
-    return inside, ending
-
-
-def _column(data, spec, key):
-    if isinstance(spec, str):
-        if spec not in data:
-            raise ValueError(f"Missing column {spec!r} for {key}")
-        return data[spec]
-    try:
-        x = spec(data) if callable(spec) else spec
-    except Exception as e:
-        raise ValueError(f"Cannot evaluate {key}: {e}") from e
-    if np.ndim(x) != 1 or len(x) != len(data):
-        raise ValueError(f"{key} needs one value per input row")
-    return pd.Series(x, name=key)
-
-
-def _inputs(kind, data, s, mapping):
-    metric = mapping.get("polar_value")
-    if metric is None and s.metrics and s.metrics[0] in data:
-        metric = s.metrics[0]
-    if metric is None:
-        if kind == "polarboxplot":
-            raise ValueError("geom_polarboxplot needs aes(value=...) or a numeric metric")
-        values = np.ones(len(data))
-    else:
-        series = _column(data, metric, "polar_value")
-        if series.dtype.kind not in "iuf":
-            raise ValueError(f"geom_{kind} needs a numeric polar_value per row")
-        values = series.to_numpy(dtype=float, na_value=np.nan)
-        bad = np.flatnonzero(~np.isfinite(values))
-        if bad.size:
-            raise ValueError(f"Non-finite polar_value at rows {(bad[:8] + 1).tolist()}")
-    stacks = None
-    if kind == "polarstackbar":
-        if "polar_stack" not in mapping:
-            raise ValueError("geom_polarstackbar requires aes(stack=...) or polar_stack")
-        stacks = _identifiers(_column(data, mapping["polar_stack"], "polar_stack"))
-        if "" in stacks:
-            raise ValueError("Missing or blank stack identifiers")
-    return metric, values, stacks
-
-
-def _positions(kind, opts, max_level):
-    if kind == "polarstackbar":
-        return ["inner_out"], {1}
-    if kind == "polarlollipop":
-        return ["outer_out"], {1}
-    if kind != "flower":
-        return [key for key in ("inner_out", "outer_out") if opts[key]], {1}
+def _levels(opts, max_level):
     selected = opts["levels"]
     if isinstance(selected, str) and selected == "all":
         levels = list(range(1, max_level + 1))
@@ -94,78 +34,7 @@ def _positions(kind, opts, max_level):
         or len(set(levels)) != len(levels)
     ):
         raise ValueError(f"Use distinct observed levels from 1 to {max_level} or 'all'")
-    return [opts["origin"]], set(levels)
-
-
-def _reduce(stat, values, data, idx, path, metric):
-    key, fun = statistic(stat)
-    extra = {}
-    if key == "custom":
-        try:
-            params = list(signature(fun).parameters)[1:]
-        except (ValueError, TypeError):
-            params = []
-        context = {
-            "path": path,
-            "root": path[0],
-            "metric": metric if isinstance(metric, str) else "count" if metric is None else "value",
-        }
-        if "data" in params:
-            context["data"] = data.iloc[idx].copy()
-        extra = {k: v for k, v in context.items() if k in params}
-    try:
-        with np.errstate(all="ignore"):
-            result = fun(values[idx], **extra)
-        return number(result, "stat result")
-    except Exception as e:
-        raise ValueError(f"Statistic failed for path {path!r}: {e}") from e
-
-
-def _box(x, opts):
-    lower, middle, upper = np.quantile(x, [0.25, 0.5, 0.75])
-    gap = (upper - lower) * opts["coef"]
-    mask = (x < lower - gap) | (x > upper + gap)
-    inliers = x[~mask]
-    whisker_min = min(lower, inliers.min()) if len(inliers) else lower
-    whisker_max = max(upper, inliers.max()) if len(inliers) else upper
-    outliers = tuple(x[mask]) if opts["outliers"] else ()
-    return {
-        "value": middle,
-        "lower": lower,
-        "middle": middle,
-        "upper": upper,
-        "whisker_min": whisker_min,
-        "whisker_max": whisker_max,
-        "outliers": outliers,
-        "extremes": (whisker_min, whisker_max, *outliers),
-    }
-
-
-def _summaries(kind, data, idx, path, opts, inputs, colors):
-    metric, values, stacks = inputs
-    if kind == "polarboxplot":
-        yield _box(values[idx], opts)
-        return
-    stat = opts["stat"]
-    if stat is None:
-        stat = "n" if metric is None else "sum" if stacks else "mean"
-    if stacks:
-        groups = defaultdict(list)
-        for i in idx:
-            groups[stacks[i]].append(i)
-        end = 0.0
-        for category in colors:
-            if category not in groups:
-                continue
-            value = _reduce(stat, values, data, groups[category], path, metric)
-            base = end
-            end += value
-            yield {"value": value, "stack": category, "extremes": (base, end)}
-    else:
-        value = opts["value"]
-        if value is None:
-            value = _reduce(stat, values, data, idx, path, metric)
-        yield {"value": value, "extremes": (value,)}
+    return set(levels)
 
 
 def _limits(kind, marks, opts):
@@ -195,7 +64,8 @@ def _placement(node, pos, opts, radii, max_level):
     if pos == "rim":
         return radii[node.level], height or 0.9
     if pos == "outer_out":
-        return radii[max_level if opts["align_zero"] else node.level], height or 0.55
+        base = radii[max_level if opts["align_zero"] else node.level]
+        return base + (-opts["base_radius"] - 1), height or 0.55
     base = opts["base_radius"]
     available = radii[0] - base
     if height is not None and height > available and not isclose(height, available, rel_tol=1e-8):
@@ -204,68 +74,74 @@ def _placement(node, pos, opts, radii, max_level):
 
 
 def _marks(b, data, radii, index, layer):
-    kind, mapping, defaults, paths = layer
+    kind, _, defaults, paths = layer
     s = b.summary
-    inside, ending = index
-    if paths.keys() - inside.keys():
-        raise ValueError(
-            f"Unknown {kind} path: {paths.keys() - inside.keys()}. Supply the complete path"
-        )
+    if missing := paths.keys() - index[0].keys():
+        raise ValueError(f"Unknown {kind} path: {missing}. Supply the complete path")
     max_level = int(s.nodes.level.max())
-    positions, levels = _positions(kind, defaults, max_level)
-    if "inner_out" in positions:
+    if kind == "flower":
+        pos, levels = "rim", _levels(defaults, max_level)
+        exposed = not defaults["allow_overlap"]
+    elif defaults["base_radius"] is not None and defaults["base_radius"] <= -1:
+        pos, levels, exposed = "outer_out", range(1, max_level + 1), True
+    else:
+        pos, levels, exposed = "inner_out", {1}, False
         if defaults["base_radius"] is None:
-            defaults = {**defaults, "base_radius": 0 if kind == "polarbar" else radii[0] / 4}
+            defaults["base_radius"] = radii[0] / 4
         if defaults["base_radius"] >= radii[0]:
             raise ValueError("base_radius must be smaller than a positive inner_radius")
-    inputs = _inputs(kind, data, s, mapping)
-    if inputs[2]:
-        keys = list(dict.fromkeys(inputs[2]))
+
+    data, groups = layer_rows(layer, data, s.hierarchy, index, exposed)
+    inputs = measurements(layer, data, s.metrics)
+    if kind == "polarstackbar":
+        keys = list(inputs.wide or dict.fromkeys(inputs.stacks))
         fills = defaults["stack_fills"]
         if isinstance(fills, str) and len(keys) > 1:
             raise ValueError("Supply one stack_fills colour for every group or use fill")
         colors = palette(fills, keys, b.style["series"], keep_alpha=True)
     else:
         colors = palette(b.style.get("blocks_colors"), s.root_order, b.style["blocks"])
-    for pos in positions:
-        exposed = pos == "outer_out" or (pos == "rim" and not defaults["allow_overlap"])
-        for node in s.nodes.itertuples(index=False):
-            path = node.path
-            if pos != "outer_out" and node.level not in levels:
-                continue
-            if exposed and path not in ending:
-                continue
-            rows = ending[path] if exposed else inside[path]
-            opts = {**defaults, **paths.get(path, {})}
-            if not opts["show"]:
-                continue
-            origin, height = _placement(node, pos, opts, radii, max_level)
-            if not np.isfinite(float(origin) + float(height)):
-                raise ValueError("Radial extent overflows. Reduce height or inner_radius")
-            span = (node.end - node.start) * len(rows) / node.count
-            pad = (1 - opts["width"]) * span / 2
-            start, end = node.start + pad, node.start + span - pad
-            for result in _summaries(kind, data, rows, path, opts, inputs, colors):
-                if kind in ("polarbar", "polarstackbar", "polarlollipop") and result["value"] < 0:
-                    raise ValueError(f"geom_{kind} requires a nonnegative value at path {path!r}")
-                stack = result.pop("stack", None)
-                fill = opts["fill"] or colors[stack if stack is not None else node.root]
-                yield dict(
-                    geom=kind,
-                    position=pos,
-                    level=node.level,
-                    id=node.id,
-                    path=path,
-                    start=start,
-                    end=end,
-                    stack=stack,
-                    origin=origin,
-                    height=height,
-                    fill=fill,
-                    n=len(rows),
-                    options=opts,
-                    **result,
-                )
+
+    nodes = [
+        node
+        for node in s.nodes.itertuples(index=False)
+        if node.level in levels and node.path in groups
+    ]
+    options = styles(layer, data, {node.path: groups[node.path] for node in nodes})
+    for node in nodes:
+        path = node.path
+        rows, opts = groups[path], options[path]
+        if not opts["show"]:
+            continue
+        origin, height = _placement(node, pos, opts, radii, max_level)
+        if not np.isfinite(float(origin) + float(height)):
+            raise ValueError("Radial extent overflows. Reduce height or inner_radius")
+        # Angular ownership comes solely from the base chart, even with repeated df rows.
+        span = (node.end - node.start) * len(index[exposed][path]) / node.count
+        pad = (1 - opts["width"]) * span / 2
+        for result in summaries(kind, data, rows, path, opts, inputs, colors):
+            if kind in ("polarbar", "polarstackbar", "polarlollipop") and result["value"] < 0:
+                raise ValueError(f"geom_{kind} requires a nonnegative value at path {path!r}")
+            stack = result.pop("stack", None)
+            fill = opts["fill"] or colors[stack if stack is not None else node.root]
+            yield dict(
+                geom=kind,
+                position=pos,
+                level=node.level,
+                id=node.id,
+                path=path,
+                raw_start=node.start,
+                raw_end=node.start + span,
+                start=node.start + pad,
+                end=node.start + span - pad,
+                stack=stack,
+                origin=origin,
+                height=height,
+                fill=fill,
+                n=len(rows),
+                options=opts,
+                **result,
+            )
 
 
 def _petal(start, end, r0, r1, opts):
@@ -323,6 +199,14 @@ def _draw(b, rec, lo, hi, layer):
         "size",
     ):
         rec[field] = opts.get(field, np.nan)
+    for point_key, fallback in (
+        ("point_fill", rec["fill"]),
+        ("point_color", opts["color"]),
+        ("point_alpha", opts["alpha"]),
+        ("point_stroke", opts["linewidth"]),
+    ):
+        rec[point_key] = fallback if opts.get(point_key) is None else opts[point_key]
+    rec["shape"] = opts.get("shape", "circle")
     tip = f"{kind} / {' / '.join(rec['path'])}\n{pos}"
     if rec["stack"] is not None:
         tip += f" / {rec['stack']}"
@@ -349,7 +233,19 @@ def _draw(b, rec, lo, hi, layer):
         add(_petal(a, d, r0, r1, opts), fill=rec["fill"])
     elif kind == "polarlollipop":
         add(xy(mid, np.array([r0, r1])))
-        add(xy(mid, r1), marker=rec["fill"], size=opts["size"])
+        b.add(
+            kind,
+            xy(mid, r1),
+            overlay=layer,
+            id=rec["id"],
+            marker=rec["point_fill"],
+            size=opts["size"],
+            shape=opts["shape"],
+            colour=rec["point_color"],
+            alpha=rec["point_alpha"],
+            linewidth=rec["point_stroke"],
+            tooltip=tip,
+        )
     else:
         low, high = arc(a, d, r0, r1)
         add(np.vstack([high, low[::-1]]), fill=rec["fill"])
@@ -376,8 +272,54 @@ def _align_zero(marks, lo, hi):
         mark["origin"] += (height - mark["height"]) * fraction
 
 
+def _zero_lines(b, marks, opts, lo, hi, layer):
+    if not marks:
+        return
+    outer = marks[0]["position"] == "outer_out"
+    aligned = outer and opts["align_zero"]
+    visible = opts.get("zero_line", False)
+    if visible is None:
+        visible = outer and (aligned or opts["base_radius"] < -1)
+    visible = bool(visible and lo <= 0 <= hi)
+    for mark in marks:
+        mark["align_zero"] = aligned
+        mark["zero_line"] = visible
+        for key in ("zero_color", "zero_linewidth", "zero_linetype", "zero_alpha", "base_radius"):
+            mark[key] = opts.get(key, np.nan)
+    if not visible:
+        return
+
+    def draw(start, end, radius):
+        coords, _ = arc(start, end, radius, radius)
+        b.add(
+            "zero_line",
+            coords,
+            overlay=layer,
+            colour=opts["zero_color"],
+            linetype=opts["zero_linetype"],
+            alpha=opts["zero_alpha"],
+            linewidth=0 if opts["zero_linetype"] == "blank" else opts["zero_linewidth"],
+        )
+
+    by_node = {mark["id"]: mark for mark in marks}
+    arcs = [(mark["raw_start"], mark["raw_end"], mark["baseline"]) for mark in by_node.values()]
+    if aligned or (not outer and len({radius for _, _, radius in arcs}) == 1):
+        nodes = b.summary.nodes
+        draw(nodes.start.min(), nodes.end.max(), arcs[0][2])
+        return
+
+    # Join contiguous arcs at the same radius to preserve the dash pattern.
+    start, end, radius = arcs[0]
+    for a, b_end, r in arcs[1:]:
+        if abs(a - end) > 1e-10 or abs(r - radius) > 1e-10:
+            draw(start, end, radius)
+            start, radius = a, r
+        end = b_end
+    draw(start, end, radius)
+
+
 def add_overlays(b, data, radii, layers):
-    index = _index(data, b.summary.hierarchy)
+    index = path_rows(data, b.summary.hierarchy)
     records, outer = [], 0
     for i, layer in enumerate(layers, 1):
         marks = list(_marks(b, data, radii, index, layer))
@@ -388,6 +330,8 @@ def add_overlays(b, data, radii, layers):
             if mark["position"] in ("outer_out", "rim"):
                 outer = max(outer, mark["origin"] + mark["height"])
             _draw(b, mark, lo, hi, i)
+        # A full-width opaque bar or its outline must not obscure the reference arc.
+        _zero_lines(b, marks, layer.options, lo, hi, i)
         records.extend(marks)
     b.summary.overlays = pd.DataFrame(records)
     return outer

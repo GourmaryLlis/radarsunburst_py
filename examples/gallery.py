@@ -123,10 +123,11 @@ def enrichment():
 
 def school():
     return (
-        rs.radar_sunburst(
+        rs.ggplot(
             rs.radar_school,
-            ["A", "B"],
-            hierarchy=["subject", "topic", "item"],
+            rs.aes(metrics=["A", "B"], hierarchy=["subject", "topic", "item"]),
+        )
+        + rs.geom_radsun(
             orientation="inward",
             style="semicircle",
             radar_radius=1.65,

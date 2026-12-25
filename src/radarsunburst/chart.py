@@ -50,8 +50,36 @@ _RENDER_ARGS = {
 }
 _CHANNELS = {"sunburst_fill", "sunburst_alpha", "sunburst_colour"}
 _POLAR = {"polar_value", "polar_stack"}
+_BOX_FIELDS = ("ymin", "lower", "middle", "upper", "ymax")
+_LOCAL = {
+    "length",
+    "show",
+    "width",
+    "height",
+    "alpha",
+    "fill",
+    "color",
+    "linewidth",
+    "linetype",
+    "bend",
+    "tip",
+    "curvature",
+    "size",
+    "shape",
+    "point_color",
+    "point_fill",
+    "point_stroke",
+    "point_alpha",
+    "coef",
+    "outliers",
+    *_BOX_FIELDS,
+}
 _ALIASES = {
     "value": "polar_value",
+    "colour": "color",
+    "col": "color",
+    "fil": "fill",
+    "point_colour": "point_color",
     "stack": "polar_stack",
     "sunburst_fil": "sunburst_fill",
     "sunburst_col": "sunburst_colour",
@@ -83,13 +111,25 @@ def _normalize(options):
 def aes(**kwargs):
     """Map metrics, hierarchy, stat and optional sunburst or polar columns.
 
-    Map polar_value and polar_stack on the chart or value and stack on an
-    added geom. Column names and callables taking the current DataFrame work.
+    Use aes(metrics=["score", "time"], hierarchy=["team", "task"]) on
+    ggplot or geom_radsun. Share polar_value and polar_stack on the chart,
+    or use value (alias length), stack and style columns like size or alpha
+    on an added geom. Strings select columns. Callables receive the layer's
+    DataFrame. Local hierarchy matches renamed keys in a layer's df.
+    In geom_polarstackbar, metrics lists wide segment columns. In a boxplot
+    with stat="identity", map ymin, lower, middle, upper and ymax.
     """
     args = _normalize(kwargs)
-    extra = args.keys() - _CHANNELS - _POLAR - {"metrics", "hierarchy", "stat"}
+    extra = args.keys() - _CHANNELS - _POLAR - _LOCAL - {"metrics", "hierarchy", "stat"}
     if extra:
         raise ValueError(f"Unknown mapping: {extra}")
+    return args
+
+
+def _base_mapping(mapping):
+    args = aes(**(mapping or {}))
+    if extra := args.keys() & _LOCAL:
+        raise ValueError(f"Map {sorted(extra)} in the added geom, not on the base chart")
     return args
 
 
@@ -113,6 +153,7 @@ def labs(
 def geom_radsun(mapping=None, metrics=None, group=None, hierarchy=None, *, data=None, **kwargs):
     """Create the radar and hierarchy layer to add to a ggplot specification.
 
+    Map metrics and hierarchy with aes(metrics=["x", "y"], hierarchy="group").
     inner_radius fixes the first ring boundary, including with a hidden radar.
     Set ylim=(low, high) or ymin and/or ymax to control the numeric radar domain.
     """
@@ -129,7 +170,7 @@ def geom_radsun(mapping=None, metrics=None, group=None, hierarchy=None, *, data=
         if val is not None:
             kwargs[key] = val
     options = _normalize(kwargs)
-    local = aes(**(mapping or {}))
+    local = _base_mapping(mapping)
     if local.keys() & options.keys():
         raise ValueError("Duplicate local mapping")
     extra = options.keys() - _DATA_ARGS - _RENDER_ARGS - _CHANNELS - _POLAR
@@ -196,7 +237,7 @@ class Chart:
 
 def ggplot(data=None, mapping=None):
     """Start a radarsunburst plot. This lightweight interface does not require plotnine."""
-    return Chart(dict(data=data, **aes(**(mapping or {}))))
+    return Chart(dict(data=data, **_base_mapping(mapping)))
 
 
 def radar_sunburst(data, metrics=None, group=None, hierarchy=None, *, theme=None, **kwargs):
@@ -252,7 +293,12 @@ def ggplot_build(chart):
     for rule in chart.rules:
         if rule.kind == "overlay":
             mapping, options = rule.value
-            overlays.append(_Overlay(rule.key, {**polar, **mapping}, options.copy(), {}))
+            shared = polar.copy() if options["df"] is None else {}
+            if rule.key != "polarstackbar":
+                shared.pop("polar_stack", None)
+            if "metrics" in mapping or options["stat"] == "identity" and rule.key == "polarboxplot":
+                shared.clear()
+            overlays.append(_Overlay(rule.key, {**shared, **mapping}, options.copy(), {}))
         elif rule.kind == "overlay_style":
             layer = next((v for v in reversed(overlays) if v.kind == rule.key), None)
             if layer is None:
@@ -260,6 +306,12 @@ def ggplot_build(chart):
             for path, values in rule.value.items():
                 target = layer.paths.setdefault(path, {}) if path else layer.options
                 target.update(values)
+                if not path:
+                    manual = layer.options["_manual"].copy()
+                    for field in values.keys() - {"stat"}:
+                        manual.pop(field, None)
+                        layer.mapping.pop(_ALIASES.get(field, field), None)
+                    layer.options["_manual"] = manual
         elif rule.kind in ("order", "width", "scales"):
             settings[rule.kind][rule.key] = rule.value
         elif rule.kind == "nodes":
