@@ -19,6 +19,19 @@ that 85% received a reply within one hour. Only 45% were solved in a day.
 The outer labels show counts. A darker block means more of its tickets met
 the resolution target.
 
+## Eight views of the same ticket queue
+
+![Eight ticket charts in four rows pairing two petal layouts, centre and inner bars, outer bars and boxes, then inner boxes and outer lollipops](https://raw.githubusercontent.com/GourmaryLlis/radarsunburst_py/main/docs/images/ticket-layouts.png)
+
+*Sector width counts 1,000 simulated tickets across five categories. A and B show
+24-hour resolution rates on a common rim and on exposed arcs at each depth.
+C and D compare one-hour reply rates from two starting radii. E and H show the
+same resolution rates as bars and lollipops. F and G use 132 supplemental
+simulated resolution times, grouped by path and by category respectively.*
+
+[Reproduce the figure](https://github.com/GourmaryLlis/radarsunburst_py/blob/main/examples/ticket_gallery.py)
+with the [supplemental hours table](https://github.com/GourmaryLlis/radarsunburst_py/blob/main/examples/ticket_hours.csv).
+
 ## Installation
 
 Python 3.10 or later. Native pandas, NumPy and Matplotlib, with optional Plotly.

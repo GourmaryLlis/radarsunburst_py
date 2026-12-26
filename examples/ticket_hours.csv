@@ -1,0 +1,12 @@
+category,issue,detail,h01,h02,h03,h04,h05,h06,h07,h08,h09,h10,h11,h12
+Delivery,Delay,Local,3,7,10,16,19,21,25,28,30,34,36,39
+Delivery,Delay,Overseas,12,22,25,28,31,34,35,37,39,41,43,47
+Delivery,Missing,,4,6,8,11,14,16,19,22,28,29,34,40
+Billing,Payment,Card,1,2,3,4,5,6,8,9,10,14,18,26
+Billing,Payment,Wallet,7,13,16,20,25,27,29,33,36,39,40,44
+Billing,Invoice,,5,8,10,13,17,22,25,28,31,34,37,42
+Returns,Refund,,7,9,15,19,21,26,28,32,34,39,41,45
+Returns,Exchange,,2,4,6,7,10,11,12,14,18,21,24,32
+Account,Login,,1,2,4,5,6,7,8,10,12,15,20,29
+Account,Profile,,5,10,12,15,19,22,25,26,30,32,36,46
+Other,,,2,3,4,7,10,13,16,17,18,20,25,33
