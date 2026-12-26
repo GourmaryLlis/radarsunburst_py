@@ -76,7 +76,7 @@ from .rules import (
     theme_radsun_standard,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 _DATASETS = {
     "radar_tickets": "tickets",
     "radar_enrichment": "enrichment",
